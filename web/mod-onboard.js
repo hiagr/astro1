@@ -58,6 +58,11 @@ Z.getLang = getLang;
 // "Timer paused" only while a chat can actually bill; otherwise a plain note. While offline, <html> carries
 // .zo-offline so every presence dot turns neutral (CSS), and they come back without a re-render.
 let netDown = false, onlineAt = 0, probeT = 0;
+// Android WebViews do not reliably fire window 'online'/'offline' (or keep navigator.onLine current), so in the
+// APK the @capacitor/network plugin is the source of truth: nativeNet is its last 'connected' value (null = no
+// plugin / no answer yet, then navigator.onLine is the fallback, as in the web build).
+let nativeNet = null;
+const osOffline = () => nativeNet === null ? navigator.onLine === false : !nativeNet;
 const chatLive = () => { try { const l = Z.S && Z.S.live; return !!(Z.isLive ? Z.isLive(l) : l && l.status !== 'ended'); } catch { return false; } };
 const netText = () => chatLive() ? 'No internet · timer paused · you won\'t be charged' : 'No internet. Showing saved data.';
 function banner(show) {
@@ -68,7 +73,7 @@ function banner(show) {
       b = document.createElement('div'); b.id = 'zoNet'; b.className = 'ob-net'; b.setAttribute('role', 'alert');
       b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0M12 19h.01M3 3l18 18"/></svg><span class="grow ob-net-t"></span><button class="ob-net-r" type="button">Retry</button>';
       app.insertBefore(b, app.firstChild);
-      $('.ob-net-r', b).onclick = () => { probe(); if (navigator.onLine !== false) Z.render(); };
+      $('.ob-net-r', b).onclick = () => { probe(); if (!osOffline()) Z.render(); };
     }
     const t = $('.ob-net-t', b), txt = netText(); if (t.textContent !== txt) t.textContent = txt;
     b.hidden = false;
@@ -84,14 +89,27 @@ function setNet(down) {
 }
 // Cheap public request; any HTTP answer at all means we are connected again.
 function probe() {
-  if (!netDown || !Z.FN || navigator.onLine === false) return;
+  if (!netDown || !Z.FN || osOffline()) return;
   realFetch(Z.FN, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: Z.CFG.supabaseKey, Authorization: 'Bearer ' + Z.CFG.supabaseKey }, body: JSON.stringify({ action: 'config' }) })
     .then(() => setNet(false), () => {});
 }
-window.addEventListener('offline', () => setNet(true));
-window.addEventListener('online', () => { onlineAt = Date.now(); setNet(false); });
+function onNetStatus(s) {
+  if (!s || typeof s.connected !== 'boolean') return;
+  nativeNet = s.connected;
+  if (s.connected) { onlineAt = Date.now(); setNet(false); } else setNet(true);
+}
+// Window events are the fallback (web build); once the native plugin has answered they are ignored.
+window.addEventListener('offline', () => { if (nativeNet === null) setNet(true); });
+window.addEventListener('online', () => { if (nativeNet === null) { onlineAt = Date.now(); setNet(false); } });
 window.addEventListener('hashchange', () => { if (netDown) setTimeout(() => banner(true), 0); });
-if (navigator.onLine === false) setTimeout(() => setNet(true), 0);
+if (navigator.onLine === false) setTimeout(() => { if (nativeNet === null) setNet(true); }, 0);
+(function nativeNetwork() {
+  let N = null;
+  try { N = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Network; } catch {}
+  if (!N) return;
+  try { if (typeof N.addListener === 'function') Promise.resolve(N.addListener('networkStatusChange', onNetStatus)).catch(() => {}); } catch {}
+  try { if (typeof N.getStatus === 'function') Promise.resolve(N.getStatus()).then(s => setTimeout(() => onNetStatus(s), 0), () => {}); } catch {}
+})();
 // Every astro-api / supabase call goes through window.fetch at call time; watch it for network failures.
 // A request that was already in flight when the connection came back may still fail: that must not re-show the banner.
 const realFetch = window.fetch.bind(window);
@@ -104,7 +122,7 @@ window.fetch = async (input, init) => {
     if (ours && netDown) setNet(false);
     return r;
   } catch (e) {
-    if (ours && !(e && e.name === 'AbortError') && (t0 > onlineAt || navigator.onLine === false)) setNet(true);
+    if (ours && !(e && e.name === 'AbortError') && (t0 > onlineAt || osOffline())) setNet(true);
     throw e;
   }
 };

@@ -245,6 +245,34 @@ const HORO_SIGN = 'zo-horo-sign';
 })();
 
 // ---------- S10 home ----------
+const PRED_KEY = 'zo-preds-cache';
+const uid = () => S.profile?.user_id || null;
+// Last predictions.list answer for this user (localStorage), so the predicted-window card paints with Home.
+function predCache(list) {
+  if (list === undefined) { const c = lsGet(PRED_KEY, null); return c && c.uid && c.uid === uid() && Array.isArray(c.list) ? c.list : []; }
+  if (uid()) lsSet(PRED_KEY, { uid: uid(), list: list.filter(x => x && !x.outcome && x.window_to).slice(0, 20) });
+}
+function nextPred(list) {
+  const now = new Date(); now.setHours(0, 0, 0, 0);
+  return (list || []).filter(x => x && !x.outcome && x.window_to && new Date(x.window_to) >= now).sort((x, y) => String(x.window_from).localeCompare(String(y.window_from)))[0] || null;
+}
+function predHtml(up) {
+  const a = S.astroMap[up.astrologer_id];
+  const open = up.window_from && new Date(up.window_from) <= new Date();
+  return `<a class="card col dpred" href="#/predictions"><div class="row"><span class="tag ${open ? 'g' : 'm'}">${open ? 'WINDOW OPEN NOW' : 'NEXT PREDICTED WINDOW'}</span><span class="grow"></span><span class="small">${esc(up.area || '')}</span></div>
+        <p class="h2">${esc(fmtD(up.window_from))} – ${esc(fmtD(up.window_to))}</p><p class="mut dclamp">${esc(up.text || '')}</p>
+        <div class="row">${a ? av(a, 'sm', false) : ''}<p class="small grow">${a ? `Predicted by ${esc(a.first_name)}` : 'Saved prediction'}</p><span class="gold small">View all ›</span></div></a>`;
+}
+const homeAstroCard = (a, kicker) => `<div class="card col"><div class="row">${av(a, 'lg')}<div class="grow"><p class="small gold">${esc(kicker)}</p><p class="h2">${esc(a.name)}</p><p class="small">${esc(a.spec)} · ★ ${esc(a.rating)}</p><div style="margin-top:6px">${Z.pricingLine(a)}</div></div></div>
+      <p class="mut" style="font-style:italic">"${esc(a.quote)}"</p><button class="btn" data-start="${esc(a.id)}">${isBusy(a) ? 'Busy right now' : `Chat with ${esc(a.first_name)}`}</button></div>`;
+function heroHtml() {
+  if (trialOpen()) {
+    const a = recommendedAstro(); if (!a) return '';
+    return `<div class="dtrial"><div class="row">${av(a, 'lg')}<div class="grow"><p class="dtk">PEHLI CHAT FREE</p><p class="h2">${esc(trialLabel())} free with ${esc(a.first_name)}</p><p class="small" style="color:#E9DDFF">${esc(a.spec)} · ★ ${esc(a.rating)} · AI astrologer</p></div></div><button class="btn" data-start="${esc(a.id)}">Start free chat</button><p class="small" style="text-align:center;color:#E9DDFF">No card needed. Nothing is charged automatically.</p></div>`;
+  }
+  const fav = (S.favs || []).map(id => S.astroMap[id]).find(Boolean); const a = fav || recommendedAstro();
+  return a ? homeAstroCard(a, fav ? 'Your favourite astrologer' : 'Recommended for you') : '';
+}
 R.home = async () => {
   const p = S.profile, c = p.chart || {}, moon = Number.isFinite(+c.moonS) ? +c.moonS : 0;
   // Horoscope first: its request goes out before anything else on Home, and a cached copy paints at once.
@@ -261,6 +289,7 @@ R.home = async () => {
     ${liveCard()}
     ${p.chart ? '' : '<a class="card row" href="#/onboard"><div class="grow"><p class="h2">Add your birth details</p><p class="small">Get your Kundli and personal answers from astrologers.</p></div><span class="gold">›</span></a>'}
     <div id="dhero"></div>
+    <div id="dpslot"></div>
     <div><p class="sec">Aaj kya poochna hai?</p><div class="dchips">${quick.map((x, i) => `<button class="dchip" data-qq="${i}"><span class="small gold">${esc(x.area)}</span>${esc(x.q)}</button>`).join('')}</div></div>
     <a class="zcard" href="#/horoscope/${moon}"><div class="gly">${GLYPH[moon]}</div><div class="grow"><p class="small" style="color:#E9DDFF">${esc(RASHI[moon])} · ${esc(RASHI_EN[moon])}</p><p class="h2">Today's horoscope</p><p class="small" id="hL" style="color:#E9DDFF"${horoHit ? '' : ' aria-busy="true" aria-label="Loading horoscope"'}>${horoHit ? esc(horoLine(horoHit)) : '<span class="dskel"></span>'}</p></div></a>
     <div><p class="sec">Online astrologers <a href="#/astrologers">See all</a></p>
@@ -270,33 +299,39 @@ R.home = async () => {
       : `<a class="zp" href="#/pass"><div class="grow"><p class="t">ZO PASS</p><p class="small" style="color:#FFE7BF">30 chat minutes, 3 Tarot readings, full Kundli for 30 days. One-time payment, no auto-renew.</p></div><div style="text-align:right"><p class="p">${rupee(passPrice)}</p><span class="small">/30 days</span></div></a>`}
   </div>`);
   v.querySelectorAll('[data-qq]').forEach(b => b.onclick = () => { const x = quick[+b.dataset.qq]; startSheet(x.astro.id, { question: x.q }); });
-  // Block 1: trial hero → next predicted window → favourite astrologer → recommendation.
-  const hero = $('#dhero', v);
-  const astroCard = (a, kicker) => `<div class="card col"><div class="row">${av(a, 'lg')}<div class="grow"><p class="small gold">${esc(kicker)}</p><p class="h2">${esc(a.name)}</p><p class="small">${esc(a.spec)} · ★ ${esc(a.rating)}</p><div style="margin-top:6px">${Z.pricingLine(a)}</div></div></div>
-      <p class="mut" style="font-style:italic">"${esc(a.quote)}"</p><button class="btn" data-start="${esc(a.id)}">${isBusy(a) ? 'Busy right now' : `Chat with ${esc(a.first_name)}`}</button></div>`;
-  const bindStart = () => hero.querySelectorAll('[data-start]').forEach(b => b.onclick = () => startSheet(b.dataset.start));
-  const fallback = () => { const fav = (S.favs || []).map(id => S.astroMap[id]).find(Boolean); const a = fav || recommendedAstro(); hero.innerHTML = a ? astroCard(a, fav ? 'Your favourite astrologer' : 'Recommended for you') : ''; bindStart(); };
-  if (trialOpen()) {
-    const a = recommendedAstro();
-    hero.innerHTML = `<div class="dtrial"><div class="row">${av(a, 'lg')}<div class="grow"><p class="dtk">PEHLI CHAT FREE</p><p class="h2">${esc(trialLabel())} free with ${esc(a.first_name)}</p><p class="small" style="color:#E9DDFF">${esc(a.spec)} · ★ ${esc(a.rating)} · AI astrologer</p></div></div><button class="btn" data-start="${esc(a.id)}">Start free chat</button><p class="small" style="text-align:center;color:#E9DDFF">No card needed. Nothing is charged automatically.</p></div>`;
-    bindStart();
-  } else {
-    fallback();
-    api('predictions.list').then(r => {
-      const now = new Date(); now.setHours(0, 0, 0, 0);
-      const up = (r?.predictions || []).filter(x => x && !x.outcome && x.window_to && new Date(x.window_to) >= now).sort((x, y) => String(x.window_from).localeCompare(String(y.window_from)))[0];
-      if (!up || !hero.isConnected) return;
-      const a = S.astroMap[up.astrologer_id];
-      const open = up.window_from && new Date(up.window_from) <= new Date();
-      hero.innerHTML = `<a class="card col dpred" href="#/predictions"><div class="row"><span class="tag ${open ? 'g' : 'm'}">${open ? 'WINDOW OPEN NOW' : 'NEXT PREDICTED WINDOW'}</span><span class="grow"></span><span class="small">${esc(up.area || '')}</span></div>
-        <p class="h2">${esc(fmtD(up.window_from))} – ${esc(fmtD(up.window_to))}</p><p class="mut dclamp">${esc(up.text || '')}</p>
-        <div class="row">${a ? av(a, 'sm', false) : ''}<p class="small grow">${a ? `Predicted by ${esc(a.first_name)}` : 'Saved prediction'}</p><span class="gold small">View all ›</span></div></a>`;
-    }).catch(() => {});
-  }
+  // Block 1 (hero) is decided only from state that the boot cache and the live `me` both carry (trial, favourites,
+  // recommendation), never from a later network answer, so it never swaps under the user:
+  // trial unused -> free-trial hero; trial used -> favourite astrologer, else the recommendation.
+  // The next predicted window has its own fixed slot right below the hero: painted at once from the last known
+  // list, then updated in place when predictions.list answers.
+  const hero = $('#dhero', v), pslot = $('#dpslot', v);
+  hero.innerHTML = heroHtml();
+  hero.querySelectorAll('[data-start]').forEach(b => b.onclick = () => startSheet(b.dataset.start));
+  const paintPred = up => { const html = up ? predHtml(up) : ''; if (pslot.dataset.k !== html) { pslot.dataset.k = html; pslot.innerHTML = html; } };
+  paintPred(nextPred(predCache()));
+  api('predictions.list').then(r => {
+    const list = Array.isArray(r?.predictions) ? r.predictions : [];
+    predCache(list);
+    if (pslot.isConnected) paintPred(nextPred(list));
+  }).catch(() => {});
   horoP.then(h => { const l = $('#hL', v); if (l) { l.textContent = horoLine(h); l.removeAttribute('aria-busy'); l.removeAttribute('aria-label'); } })
     .catch(() => { const l = $('#hL', v); if (l && !horoHit) { l.textContent = 'Tap to read today\'s horoscope.'; l.removeAttribute('aria-busy'); l.removeAttribute('aria-label'); } });
   // Keep the bell dot and the "Chat in progress" card fresh without blocking first paint.
   recheckLive(v);
+};
+
+// Everything Home shows that a background `me` / astrologer refresh can change, except the balance and the bell
+// dot, which patch() updates in place. app.js re-renders Home only when this changes (see refreshFromNetwork).
+R.home.sig = () => {
+  const p = S.profile || {}, c = p.chart || {}, w = S.wallet || {};
+  return JSON.stringify([firstName(), !!p.chart, c.moonS, c.rashi, liveChat()?.astrologer_id || null, heroHtml(),
+    quickQuestions(4).map(x => [x.area, x.astro && x.astro.id]),
+    S.astros.map(a => [a.id, a.first_name, a.short, isBusy(a)]),
+    passOn(), passOn() ? [w.pass_minutes, w.pass_tarot, w.pass_until] : 0, S.meta?.pricing?.pass]);
+};
+R.home.patch = () => {
+  const d = $('#dbdot'); if (d) d.hidden = !S.unread;
+  const b = document.querySelector('.dbell'); if (b) b.setAttribute('aria-label', `Notifications${S.unread ? `, ${S.unread} unread` : ''}`);
 };
 
 // ---------- S11 all astrologers ----------

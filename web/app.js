@@ -92,7 +92,9 @@ function writeBootCache() {
   try {
     const uid = storedUid() || S.profile?.user_id; if (!uid || !S.me || !S.astros.length) return;
     // The live chat is never cached: a stale "Chat in progress" is worse than one appearing a moment later.
-    const me = { ...S.me, session: null };
+    // Current wallet / profile, not only what the last `me` said: refreshWallet() and settings saves update S
+    // directly, and a stale cached wallet (e.g. trial still unused) would paint a different Home than live data.
+    const me = { ...S.me, profile: S.profile || S.me.profile, wallet: S.wallet || S.me.wallet, session: null };
     localStorage.setItem(BOOT_KEY, JSON.stringify({ v: 1, uid, at: Date.now(), me, astros: S.astros }));
   } catch {}
 }
@@ -103,15 +105,25 @@ function hydrateFromCache() {
   try { applyMe(c.me); setAstros(c.astros); S.meAt = 0; S.fromCache = true; return true; }
   catch { Object.assign(S, { profile: null, wallet: null, live: null, astros: [], astroMap: {}, fromCache: false }); clearBootCache(); return false; }
 }
-// After a cached paint: fetch fresh data, re-render the screen if it changed and the user has not moved on.
+// After a cached paint: fetch fresh data and bring the screen up to date without making it jump.
+// A route may define .sig() (a string of everything it shows that the refresh can change) and .patch()
+// (in-place updates for small values such as the bell dot). Same signature -> patch in place, no re-render.
+// Otherwise re-render (keeping the scroll position) only if the data changed and the user has not moved on.
+const routeSig = r => { try { const f = routes[r] && routes[r].sig; return typeof f === 'function' ? String(f()) : null; } catch { return null; } };
 async function refreshFromNetwork(route) {
   const before = JSON.stringify([{ ...S.me, session: null }, S.astros]);
+  const view = routes[route], sig0 = S.route === route ? routeSig(route) : null;
   const [, astros] = await Promise.all([loadMe(), sb.from('astro_astrologers').select('*').order('sort').then(({ data, error }) => { if (error) throw error; return data; })]);
   if (Array.isArray(astros) && astros.length) setAstros(astros);
   S.fromCache = false; writeBootCache();
   const changed = JSON.stringify([{ ...S.me, session: null }, S.astros]) !== before || !!S.live;
   const busy = document.querySelector('#sheetRoot .sheet') || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
-  if (changed && S.route === route && !busy && !navBusy) render();
+  if (!changed || S.route !== route || busy || navBusy) return changed;
+  document.querySelectorAll('[data-bal]').forEach(e => e.textContent = rupee(S.wallet?.balance));
+  if (sig0 !== null && routes[route] === view && routeSig(route) === sig0) { try { view.patch && view.patch(); } catch {} return changed; }
+  const sc = document.querySelector('#view .scroll'), top = sc ? sc.scrollTop : 0;
+  await render();
+  const sc2 = document.querySelector('#view .scroll'); if (sc2 && top && S.route === route) sc2.scrollTop = top;
   return changed;
 }
 
@@ -139,7 +151,7 @@ async function loadAstros() {
 }
 async function refreshWallet() {
   const { data } = await sb.from('astro_wallets').select('*').single();
-  if (data) S.wallet = data;
+  if (data) { S.wallet = data; if (S.me) S.me.wallet = data; writeBootCache(); }
   document.querySelectorAll('[data-bal]').forEach(e => e.textContent = rupee(S.wallet?.balance));
 }
 const passOn = () => S.wallet?.pass_until && new Date(S.wallet.pass_until) > new Date();
