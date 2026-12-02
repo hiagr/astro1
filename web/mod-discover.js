@@ -215,7 +215,6 @@ function reportSheet(messageId) {
 const HORO_KEY = 'zo-horo-cache';
 const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const horoKey = (sign, period) => `${sign}|${period}|${localDay()}`;
-const horoLine = h => { const t = String(h?.text || '').split('. ')[0]; return t ? t.replace(/\.?$/, '.') : ''; };
 function horoCached(sign, period) {
   const c = lsGet(HORO_KEY, null), h = c && typeof c === 'object' ? c[horoKey(sign, period)] : null;
   return h && typeof h === 'object' && typeof h.text === 'string' && h.text ? h : null;
@@ -244,7 +243,7 @@ const HORO_SIGN = 'zo-horo-sign';
   Promise.resolve().then(() => sb.auth.getSession()).then(r => { if (r && r.data && r.data.session) fetchHoro(sign, 'today').catch(() => {}); }).catch(() => {});
 })();
 
-// ---------- S10 home ----------
+// ---------- S10 home (home2: ZO Play "Astro Center" look) ----------
 const PRED_KEY = 'zo-preds-cache';
 const uid = () => S.profile?.user_id || null;
 // Last predictions.list answer for this user (localStorage), so the predicted-window card paints with Home.
@@ -263,62 +262,198 @@ function predHtml(up) {
         <p class="h2">${esc(fmtD(up.window_from))} – ${esc(fmtD(up.window_to))}</p><p class="mut dclamp">${esc(up.text || '')}</p>
         <div class="row">${a ? av(a, 'sm', false) : ''}<p class="small grow">${a ? `Predicted by ${esc(a.first_name)}` : 'Saved prediction'}</p><span class="gold small">View all ›</span></div></a>`;
 }
-const homeAstroCard = (a, kicker) => `<div class="card col"><div class="row">${av(a, 'lg')}<div class="grow"><p class="small gold">${esc(kicker)}</p><p class="h2">${esc(a.name)}</p><p class="small">${esc(a.spec)} · ★ ${esc(a.rating)}</p><div style="margin-top:6px">${Z.pricingLine(a)}</div></div></div>
-      <p class="mut" style="font-style:italic">"${esc(a.quote)}"</p><button class="btn" data-start="${esc(a.id)}">${isBusy(a) ? 'Busy right now' : `Chat with ${esc(a.first_name)}`}</button></div>`;
-function heroHtml() {
-  if (trialOpen()) {
-    const a = recommendedAstro(); if (!a) return '';
-    return `<div class="dtrial"><div class="row">${av(a, 'lg')}<div class="grow"><p class="dtk">PEHLI CHAT FREE</p><p class="h2">${esc(trialLabel())} free with ${esc(a.first_name)}</p><p class="small" style="color:#E9DDFF">${esc(a.spec)} · ★ ${esc(a.rating)} · AI astrologer</p></div></div><button class="btn" data-start="${esc(a.id)}">Start free chat</button><p class="small" style="text-align:center;color:#E9DDFF">No card needed. Nothing is charged automatically.</p></div>`;
-  }
-  const fav = (S.favs || []).map(id => S.astroMap[id]).find(Boolean); const a = fav || recommendedAstro();
-  return a ? homeAstroCard(a, fav ? 'Your favourite astrologer' : 'Recommended for you') : '';
+
+// Zodiac art: cropped from ZO Play's own sign picker (web/img/zod/<0-11>.webp, index = rashi number).
+const zodImg = (i, cls = '') => `<img class="${cls}" src="img/zod/${Number(i) || 0}.webp" alt="" decoding="async">`;
+const zodSvg = () => { // no birth details yet: a starry wheel of all 12 glyphs
+  const g = GLYPH.map((x, i) => { const a = (i * 30 - 90) * Math.PI / 180; return `<text x="${(50 + 34 * Math.cos(a)).toFixed(1)}" y="${(50 + 34 * Math.sin(a) + 3.5).toFixed(1)}">${x}\uFE0E</text>`; }).join('');
+  return `<svg viewBox="0 0 100 100" class="h2z-wheel" aria-hidden="true"><circle cx="50" cy="50" r="47" fill="#14062A" stroke="#D9CFF0" stroke-width="1.2"/><circle cx="50" cy="50" r="24" fill="none" stroke="#F5B53F" stroke-opacity=".5" stroke-dasharray="2 3"/>
+    <g fill="#FFE7BF" font-size="9" text-anchor="middle">${g}</g><text x="50" y="58" fill="#F5B53F" font-size="22" font-weight="800" text-anchor="middle">?</text>
+    <g fill="#fff">${[[20, 22], [80, 26], [74, 80], [24, 76], [50, 12], [88, 52]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r=".9"/>`).join('')}</g></svg>`;
+};
+const PENCIL = svg('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/>');
+const CLOCK = svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>');
+const CHEV = svg('<path d="M6 9l6 6 6-6"/>');
+const VERIFIED = '<svg viewBox="0 0 24 24" class="h2c-ver" aria-label="Verified"><path fill="#F5B53F" d="M12 1.8l2.4 1.8 3-.2 1 2.8 2.6 1.6-.7 2.9 1.2 2.7-2.2 2 .1 3-2.9.7-1.6 2.6-2.9-.9L12 22.2l-2.4-1.8-2.9.9-1.6-2.6-2.9-.7.1-3-2.2-2 1.2-2.7-.7-2.9 2.6-1.6 1-2.8 3 .2z"/><path d="M7.8 12.3l2.8 2.8 5.6-5.8" fill="none" stroke="#3A1468" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const fmtDob = d => { const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : ''; };
+// Lucky colour names (Hinglish or English) to a swatch; anything else falls back to a CSS colour name, then gold.
+const COLORS = { hara: '#2FBF5B', harā: '#2FBF5B', lal: '#E53935', peela: '#F7D23A', pila: '#F7D23A', neela: '#3D7BFF', nila: '#3D7BFF', safed: '#FFFFFF', kala: '#222', kaala: '#222', gulabi: '#FF7AB6', narangi: '#FF8A2A', santri: '#FF8A2A', baingani: '#9B4DFF', jamuni: '#7E3FD0', aasmani: '#7CC8FF', asmani: '#7CC8FF', bhura: '#8B5A2B', sunehra: '#F5B53F', sunahra: '#F5B53F', chandi: '#C9CCD6', maroon: '#7A1F2B', seafoam: '#7EE2C8', taupe: '#8B7D6B', cream: '#F4E6C3' };
+function swatch(name) {
+  const k = String(name || '').trim().toLowerCase();
+  if (COLORS[k]) return COLORS[k];
+  if (/^[a-z]{3,20}$/.test(k) && window.CSS && CSS.supports && CSS.supports('color', k)) return k;
+  return '#F5B53F';
 }
+const hashN = s => { let h = 2166136261; for (const ch of String(s)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+// Luck meter: the horoscope's own score when it sends one; else a stable daily number per user + date (40-90),
+// nudged by today's area scores so a good day reads higher.
+function luckOf(h) {
+  const own = Number(h?.luck ?? h?.luck_score ?? h?.score);
+  if (Number.isFinite(own) && own > 0) return Math.max(5, Math.min(99, Math.round(own <= 5 ? own * 20 : own <= 10 ? own * 10 : own)));
+  const base = 40 + hashN(`${uid() || 'guest'}|${localDay()}`) % 51;
+  const sc = h && h.scores ? Object.values(h.scores).map(Number).filter(Number.isFinite) : [];
+  if (!sc.length) return base;
+  const m = sc.reduce((s, x) => s + x, 0) / sc.length; // 1..5
+  return Math.max(40, Math.min(95, Math.round(base * 0.5 + (40 + (m - 1) * 13.75) * 0.5)));
+}
+const firstTime = t => String(t || '').split(/\s+to\s+|\s*[-–]\s*/i)[0].trim();
+function luckHtml(h) {
+  if (!h) return `<div class="h2z-luck" aria-busy="true"><span>Luck meter</span><i class="h2z-bar"><b class="dskel"></b></i><em class="h2z-pct"><span class="dskel"></span></em></div>`;
+  const n = luckOf(h);
+  return `<div class="h2z-luck"><span>Luck meter</span><i class="h2z-bar" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${n}" aria-label="Luck meter ${n}%"><b style="width:${n}%"></b></i><em class="h2z-pct">${n}%</em></div>`;
+}
+function chipsHtml(h) {
+  if (!h) return '<span class="h2z-chip sk"><span class="dskel"></span></span><span class="h2z-chip sk"><span class="dskel"></span></span><span class="h2z-chip sk"><span class="dskel"></span></span>';
+  return `<span class="h2z-chip" title="Lucky colour"><i class="h2z-sw" style="background:${esc(swatch(h.lucky_color))}"></i>${esc(h.lucky_color || '—')}</span>
+    <span class="h2z-chip" title="Lucky number"><b>${esc(h.lucky_number ?? '—')}</b>Number</span>
+    <span class="h2z-chip" title="Lucky time ${esc(h.lucky_time || '')}">${CLOCK}${esc(firstTime(h.lucky_time) || '—')}</span>`;
+}
+function zodiacCard(p, moon, h) {
+  if (!p.chart) return `<section class="h2z" id="dzod"><div class="h2z-l"><p class="h2z-sign">YOUR ZODIAC</p><p class="h2z-dob">Add your birth details to see your sign, luck meter and lucky colour for today.</p>
+      <a class="h2z-cta" href="#/onboard">Add birth details <span aria-hidden="true">›</span></a></div>
+    <div class="h2z-r"><div class="h2z-art">${zodSvg()}</div><button class="h2z-chg" id="dzchg" type="button">Change ${CHEV}</button></div></section>`;
+  return `<section class="h2z" id="dzod"><div class="h2z-l">
+      <div class="h2z-top"><p class="h2z-sign">${esc(RASHI_EN[moon].toUpperCase())}</p>${p.dob ? `<span class="h2z-dob">${esc(fmtDob(p.dob))}</span>` : ''}<button class="h2z-edit" id="dzedit" type="button" aria-label="Edit birth details">${PENCIL}</button></div>
+      <div id="dzluck">${luckHtml(h)}</div>
+      <div class="h2z-chips" id="hL"${h ? '' : ' aria-busy="true" aria-label="Loading horoscope"'}>${chipsHtml(h)}</div>
+      <a class="h2z-cta" href="#/horoscope/${moon}">Read Your Horoscope <span aria-hidden="true">›</span></a></div>
+    <div class="h2z-r"><div class="h2z-art">${zodImg(moon)}</div><button class="h2z-chg" id="dzchg" type="button" aria-haspopup="dialog">Change ${CHEV}</button></div></section>`;
+}
+function signSheet(cur) {
+  const sh = openSheet(`<p class="h2z-sh">SELECT YOUR ZODIAC</p><div class="h2z-grid">${RASHI_EN.map((n, i) => `<button type="button" class="h2z-pick${i === cur ? ' on' : ''}" data-z="${i}"><span class="h2z-pi">${zodImg(i)}${i === cur ? '<i class="h2z-ok" aria-label="Your sign">✓</i>' : ''}</span><b>${esc(n)}</b><small>${esc(RASHI[i])}</small></button>`).join('')}</div>
+    <p class="small" style="text-align:center">Tap a sign to read its horoscope for today.</p>`);
+  sh.classList.add('h2z-sheet');
+  sh.querySelectorAll('[data-z]').forEach(b => b.onclick = () => { closeSheet(); go('#/horoscope/' + b.dataset.z); });
+}
+
+// Astrologer cards: ZO Play's illustrated scenes where we have them (web/img/scene/<id>.jpg),
+// otherwise a themed backdrop with the portrait in a glowing gold medallion.
+const SCENES = { aarohi: { pos: '32% 0' }, vishnu: { pos: '50% 0' }, neha: { pos: '34% 0' } };
+const HD = new Set(['komal', 'rhea', 'jyotish', 'meera']);
+const themeOf = a => { const f = famOf(a), t = `${a.spec} ${(a.areas || []).join(' ')}`; return f === 'tarot' ? 'tarot' : f === 'vedic' ? 'vedic' : /money|business/i.test(t) ? 'money' : /career|job/i.test(t) ? 'career' : /family/i.test(t) ? 'family' : 'love'; };
+const CAT_IC = {
+  love: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" fill="currentColor"/>',
+  family: '<path d="M4 11l8-7 8 7v9H4z"/><path d="M12 17.5s-3-1.8-3-4a1.6 1.6 0 0 1 3-.9 1.6 1.6 0 0 1 3 .9c0 2.2-3 4-3 4z" fill="currentColor"/>',
+  career: '<rect x="3.5" y="7.5" width="17" height="12" rx="2"/><path d="M9 7.5V5.5h6v2M3.5 12.5h17"/>',
+  money: '<circle cx="12" cy="12" r="8.5"/><path d="M9 8h6M9 11h6M13 8c2.5 0 2.5 5 0 5H9l5 4"/>',
+  vedic: '<circle cx="12" cy="12" r="2.5"/><path d="M12 3.5c2 2.5 2 4.5 0 6-2-1.5-2-3.5 0-6zM12 20.5c2-2.5 2-4.5 0-6-2 1.5-2 3.5 0 6zM3.5 12c2.5-2 4.5-2 6 0-1.5 2-3.5 2-6 0zM20.5 12c-2.5-2-4.5-2-6 0 1.5 2 3.5 2 6 0z"/>',
+  tarot: '<rect x="5" y="4" width="10" height="15" rx="1.5" transform="rotate(-10 10 11.5)"/><rect x="9" y="5" width="10" height="15" rx="1.5" transform="rotate(8 14 12.5)"/><path d="M14 10.5l.8 1.6 1.7.3-1.2 1.2.3 1.7-1.6-.8-1.6.8.3-1.7-1.2-1.2 1.7-.3z" fill="currentColor"/>',
+};
+const catIcon = t => `<svg viewBox="0 0 24 24" aria-hidden="true">${CAT_IC[t] || CAT_IC.love}</svg>`;
+const catLabel = a => String(a.spec || (a.areas || [])[0] || 'Astrology').replace(/\s+and\s+/gi, ' & ').replace(/,\s*([^,]+)$/, ' & $1').toUpperCase();
+const expertLine = a => `Verified ${String(a.spec || 'Astro').split(/\s+and\s+|,|\s/)[0]} Expert`;
+// Themed backdrop art (inline SVG, no assets): stars + a gold zodiac wheel + one motif per category.
+function sceneArt(t, seed) {
+  let r = hashN(seed); const rnd = () => ((r = Math.imul(r ^ (r >>> 15), 2246822507) >>> 0) % 1000) / 1000;
+  const stars = Array.from({ length: 34 }, () => `<circle cx="${(rnd() * 300).toFixed(0)}" cy="${(rnd() * 360).toFixed(0)}" r="${(0.5 + rnd() * 1.4).toFixed(1)}" opacity="${(0.35 + rnd() * 0.6).toFixed(2)}"/>`).join('');
+  const wheel = (cx, cy, R) => `<g fill="none" stroke="#FFD27A" stroke-opacity=".55"><circle cx="${cx}" cy="${cy}" r="${R}" stroke-width="1.6"/><circle cx="${cx}" cy="${cy}" r="${R * 0.72}"/><circle cx="${cx}" cy="${cy}" r="${R * 0.3}"/>${Array.from({ length: 12 }, (_, i) => { const a = i * Math.PI / 6; return `<path d="M${(cx + R * 0.3 * Math.cos(a)).toFixed(1)} ${(cy + R * 0.3 * Math.sin(a)).toFixed(1)}L${(cx + R * Math.cos(a)).toFixed(1)} ${(cy + R * Math.sin(a)).toFixed(1)}"/>`; }).join('')}</g>
+    <g fill="#FFE2A0" fill-opacity=".8" font-size="${(R * 0.2).toFixed(0)}" text-anchor="middle">${GLYPH.map((g, i) => { const a = (i * 30 + 15) * Math.PI / 180; return `<text x="${(cx + R * 0.86 * Math.cos(a)).toFixed(1)}" y="${(cy + R * 0.86 * Math.sin(a) + R * 0.07).toFixed(1)}">${g}\uFE0E</text>`; }).join('')}</g>`;
+  const motif = {
+    career: `<circle cx="248" cy="70" r="26" fill="#FFC86B" opacity=".9"/><circle cx="248" cy="70" r="44" fill="none" stroke="#FFD27A" stroke-opacity=".4"/><circle cx="212" cy="40" r="7" fill="#C9A0FF"/><path d="M0 300 L40 250 70 270 110 220 150 260 190 205 230 245 270 200 300 230 300 360 0 360z" fill="#1B0A3C" opacity=".55"/>`,
+    money: `${[[236, 64], [262, 92], [214, 98], [250, 128]].map(([x, y]) => `<g><circle cx="${x}" cy="${y}" r="17" fill="#F5B53F" stroke="#FFE7A0" stroke-width="2"/><text x="${x}" y="${y + 6}" font-size="17" font-weight="800" fill="#8A5A00" text-anchor="middle">₹</text></g>`).join('')}`,
+    vedic: `<g fill="none" stroke="#FFD27A" stroke-opacity=".5" stroke-width="1.4"><rect x="20" y="20" width="260" height="260"/><path d="M20 20L280 280M280 20L20 280M150 20L280 150 150 280 20 150z"/></g>`,
+    tarot: `<g transform="translate(236 92)"><rect x="-30" y="-44" width="52" height="80" rx="6" fill="#3A1468" stroke="#FFD27A" stroke-width="2" transform="rotate(-14)"/><rect x="-18" y="-46" width="52" height="80" rx="6" fill="#4B1B86" stroke="#FFD27A" stroke-width="2" transform="rotate(10)"/><path d="M10 -14l5 10 11 2-8 8 2 11-10-5-10 5 2-11-8-8 11-2z" fill="#FFD27A"/></g><path d="M40 60a22 22 0 1 0 18 34 18 18 0 1 1-18-34z" fill="#FFE7BF" opacity=".85"/>`,
+    family: `<g fill="#FFB347" opacity=".75">${[[214, 54], [246, 40], [276, 62], [230, 84], [264, 92]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="16"/>`).join('')}</g><path d="M246 96 C246 140 240 180 236 230" stroke="#6B3A1A" stroke-width="7" fill="none"/>`,
+    love: `<path d="M248 110s-24-15-24-34a13 13 0 0 1 24-8 13 13 0 0 1 24 8c0 19-24 34-24 34z" fill="#FF7AB6" opacity=".85"/>`,
+  }[t] || '';
+  return `<svg class="h2c-art" viewBox="0 0 300 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><g fill="#fff">${stars}</g>${t === 'vedic' ? '' : wheel(232, 210, 74)}${motif}</svg>`;
+}
+const priceTag = a => { const m = chatMode(a); return m === 'trial' ? '<span class="h2c-tag free">FIRST CHAT<b>FREE</b></span>' : m === 'pass' ? `<span class="h2c-tag pass">ZO PASS<b>${passMins()} min</b></span>` : `<span class="h2c-tag">${esc(rupee(rateOf(a)))}<b>/min</b></span>`; };
+function headline(q) {
+  const w = String(q || '').trim().toUpperCase().split(/\s+/).filter(Boolean), cut = Math.max(1, Math.floor(w.length / 2));
+  const len = w.join(' ').length, size = len <= 16 ? 'xl' : len <= 24 ? 'l' : len <= 32 ? 'm' : 's';
+  return `<span class="h2c-q ${size}"><span>${esc(w.slice(0, cut).join(' '))}</span> <em>${esc(w.slice(cut).join(' '))}</em></span>`;
+}
+function carouselList() {
+  const rec = recommendedAstro();
+  const rest = S.astros.filter(a => a && a.active !== false && a.id !== rec?.id).sort((x, y) => (isBusy(x) - isBusy(y)) || ((x.sort ?? 99) - (y.sort ?? 99)));
+  if (!rec) return rest;
+  return isBusy(rec) ? [...rest, rec] : [rec, ...rest];
+}
+function astroCard(a, i) {
+  const t = themeOf(a), sc = SCENES[a.id], q = (a.asks || [])[0] || `${a.first_name} se poochiye`, busy = isBusy(a);
+  const photo = sc ? `<img class="h2c-blur" src="img/scene/${esc(a.id)}.jpg" alt="" aria-hidden="true"><img class="h2c-scene" src="img/scene/${esc(a.id)}.jpg" alt="" style="object-position:${sc.pos}"${i ? ' loading="lazy"' : ''}>`
+    : `${sceneArt(t, a.id)}<span class="h2c-med"><img src="img/${HD.has(a.id) ? 'hd/' : ''}${esc(a.id)}.jpg" alt=""${i > 1 ? ' loading="lazy"' : ''}></span>`;
+  return `<button type="button" class="h2c t-${t}${sc ? ' has-scene' : ''}${busy ? ' busy' : ''}" data-ca="${esc(a.id)}" aria-label="${esc(`${a.name}: ${q}${busy ? ' (busy)' : ''}`)}">
+    ${photo}<span class="h2c-shade"></span>
+    <span class="h2c-cat">${catIcon(t)}${esc(catLabel(a))}</span>
+    ${busy ? '<span class="h2c-busy"><b>Busy right now</b><small>Tap for notify me or another astrologer</small></span>' : ''}
+    <span class="h2c-btm">${headline(q)}
+      <span class="h2c-plate"><span class="grow"><span class="nm${a.name.length > 18 ? ' long xlong' : a.name.length > 13 ? ' long' : ''}">${esc(a.name)} ${VERIFIED}</span><span class="sub"><i class="hc-dot${busy ? ' busy' : ''}"></i>${esc(expertLine(a))}</span></span>${priceTag(a)}</span></span></button>`;
+}
+const carouselHtml = list => `<div class="h2car" id="dcar" role="list">${list.map(astroCard).join('')}</div>${list.length > 1 ? `<div class="h2dots" id="dcdots" aria-hidden="true">${list.map((_, i) => `<i${i ? '' : ' class="on"'}></i>`).join('')}</div>` : ''}`;
+
+// Explore more tiles: gradient + inline art + label, with a small ribbon like ZO Play.
+const TILE_ART = {
+  tarot: '<g transform="translate(60 44)"><rect x="-34" y="-30" width="34" height="52" rx="5" fill="#5B1E9A" stroke="#FFD27A" stroke-width="2" transform="rotate(-18)"/><rect x="-17" y="-34" width="34" height="52" rx="5" fill="#7B2CC4" stroke="#FFD27A" stroke-width="2"/><rect x="0" y="-30" width="34" height="52" rx="5" fill="#5B1E9A" stroke="#FFD27A" stroke-width="2" transform="rotate(18)"/><path d="M0 -16l4 8 9 1-6.5 6 1.6 9L0 3.6-8.1 8l1.6-9L-13-7l9-1z" fill="#FFD27A"/></g>',
+  kundli: '<g fill="none" stroke="#FFD27A" stroke-width="1.8"><rect x="28" y="12" width="64" height="64" transform="rotate(0)"/><path d="M28 12l64 64M92 12L28 76M60 12l32 32-32 32-32-32z"/></g><circle cx="60" cy="44" r="5" fill="#FFE7A0"/>',
+  pass: '<g transform="translate(60 46)"><path d="M-30 14l-6-30 18 14L0 -24l18 26 18-14-6 30z" fill="#FFC53D" stroke="#FFF1B8" stroke-width="2" stroke-linejoin="round"/><rect x="-30" y="16" width="60" height="9" rx="3" fill="#FFB020"/><circle cx="0" cy="-26" r="4" fill="#FF5DA2"/></g>',
+};
+function tilesHtml(moon) {
+  const w = S.wallet || {}, passPrice = Number(S.meta.pricing?.pass) || 199, tarotPrice = Number(S.meta.pricing?.tarot) || 49;
+  const tarotRib = passOn() && w.pass_tarot > 0 ? 'PASS' : !w.free_tarot_used ? 'FREE' : rupee(tarotPrice);
+  const t = [
+    ['#/tarot', 't-tarot', TILE_ART.tarot, 'Tarot Reading', 'Pick 3 cards', tarotRib],
+    ['#/kundli', 't-kundli', TILE_ART.kundli, 'Your Kundli', 'Chart, dasha, dosh', 'FREE'],
+    ['#/horoscope' + (S.profile?.chart ? '/' + moon : ''), 't-horo', null, 'Daily Horoscope', 'Today · Tomorrow · Week', 'FREE'],
+    ['#/pass', 't-pass', TILE_ART.pass, 'Zo Pass', passOn() ? `${Number(w.pass_minutes) || 0} min · ${Number(w.pass_tarot) || 0} Tarot left` : '30 days of chat + Tarot', passOn() ? 'ACTIVE' : rupee(passPrice)],
+  ];
+  return `<div class="h2tiles">${t.map(([href, cls, art, label, sub, rib]) => `<a class="h2t ${cls}" href="${href}"><span class="h2t-rib">${esc(rib)}</span>
+    <span class="h2t-art">${art ? `<svg viewBox="0 0 120 88" aria-hidden="true">${art}</svg>` : `<span class="h2t-z">${zodImg(S.profile?.chart ? moon : 0)}</span>`}</span>
+    <span class="h2t-l">${esc(label)}</span><span class="h2t-s">${esc(sub)}</span></a>`).join('')}</div>`;
+}
+
 R.home = async () => {
   const p = S.profile, c = p.chart || {}, moon = Number.isFinite(+c.moonS) ? +c.moonS : 0;
   // Horoscope first: its request goes out before anything else on Home, and a cached copy paints at once.
-  const horoP = fetchHoro(moon, 'today'), horoHit = horoCached(moon, 'today');
-  lsSet(HORO_SIGN, moon);
-  horoP.catch(() => {});
+  const horoP = p.chart ? fetchHoro(moon, 'today') : null, horoHit = p.chart ? (horoMem.get(moon + '|today') || horoCached(moon, 'today')) : null;
+  if (horoP) { lsSet(HORO_SIGN, moon); horoP.catch(() => {}); }
   const today = new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
-  const quick = quickQuestions(4);
-  const online = [...S.astros].sort((x, y) => isBusy(x) - isBusy(y));
-  const passPrice = Number(S.meta.pricing?.pass) || 199;
-  const v = setView(`<header class="top dhead"><div class="dglyph" aria-hidden="true">${GLYPH[moon]}</div><div class="grow"><p class="dhi">Namaste ${esc(firstName())}</p><p class="dsub">${c.rashi ? esc(RASHI[moon]) + ' rashi · ' : ''}${esc(today)}</p></div>
+  const list = carouselList();
+  const v = setView(`<header class="top dhead h2head"><div class="grow"><p class="dhi">Namaste ${esc(firstName())}</p><p class="dsub">${c.rashi ? esc(RASHI[moon]) + ' rashi · ' : ''}${esc(today)}</p></div>
       ${walletPill()}<a class="ibtn dbell" href="#/notifications" aria-label="Notifications${S.unread ? `, ${S.unread} unread` : ''}">${IC.bell}<i class="ddot" id="dbdot" ${S.unread ? '' : 'hidden'}></i></a></header>
-  <div class="scroll">
+  <div class="scroll h2home">
     ${liveCard()}
-    ${p.chart ? '' : '<a class="card row" href="#/onboard"><div class="grow"><p class="h2">Add your birth details</p><p class="small">Get your Kundli and personal answers from astrologers.</p></div><span class="gold">›</span></a>'}
-    <div id="dhero"></div>
+    ${zodiacCard(p, moon, horoHit)}
+    <div class="h2sec"><span>CHAT WITH ASTRO · POWERED BY AI</span><a href="#/astrologers">SEE ALL</a></div>
+    <div class="h2carw" id="dhero">${carouselHtml(list)}</div>
     <div id="dpslot"></div>
-    <div><p class="sec">Aaj kya poochna hai?</p><div class="dchips">${quick.map((x, i) => `<button class="dchip" data-qq="${i}"><span class="small gold">${esc(x.area)}</span>${esc(x.q)}</button>`).join('')}</div></div>
-    <a class="zcard" href="#/horoscope/${moon}"><div class="gly">${GLYPH[moon]}</div><div class="grow"><p class="small" style="color:#E9DDFF">${esc(RASHI[moon])} · ${esc(RASHI_EN[moon])}</p><p class="h2">Today's horoscope</p><p class="small" id="hL" style="color:#E9DDFF"${horoHit ? '' : ' aria-busy="true" aria-label="Loading horoscope"'}>${horoHit ? esc(horoLine(horoHit)) : '<span class="dskel"></span>'}</p></div></a>
-    <div><p class="sec">Online astrologers <a href="#/astrologers">See all</a></p>
-    <div class="hs">${online.map(a => `<a class="mini${isBusy(a) ? ' dbusy' : ''}" href="#/astro/${esc(a.id)}">${av(a)}<span class="nm">${esc(a.first_name)}</span><span class="small">${isBusy(a) ? 'Busy' : esc(a.short)}</span></a>`).join('')}</div></div>
-    <div class="dtiles"><a class="tile" href="#/tarot"><span class="ic">🂠</span>Tarot reading<span class="small">Pick 3 cards</span></a><a class="tile" href="#/kundli"><span class="ic">✦</span>Your Kundli<span class="small">Chart, dasha, dosh</span></a></div>
-    ${passOn() ? `<a class="zp" href="#/pass"><div class="grow"><p class="t">ZO PASS ACTIVE</p><p class="small" style="color:#FFE7BF">${Number(S.wallet.pass_minutes) || 0} chat min · ${Number(S.wallet.pass_tarot) || 0} Tarot left · till ${esc(fmtD(S.wallet.pass_until))}</p></div></a>`
-      : `<a class="zp" href="#/pass"><div class="grow"><p class="t">ZO PASS</p><p class="small" style="color:#FFE7BF">30 chat minutes, 3 Tarot readings, full Kundli for 30 days. One-time payment, no auto-renew.</p></div><div style="text-align:right"><p class="p">${rupee(passPrice)}</p><span class="small">/30 days</span></div></a>`}
+    <div class="h2sec"><span>EXPLORE MORE <i aria-hidden="true">✦</i></span><b class="h2line" aria-hidden="true"></b></div>
+    ${tilesHtml(moon)}
   </div>`);
-  v.querySelectorAll('[data-qq]').forEach(b => b.onclick = () => { const x = quick[+b.dataset.qq]; startSheet(x.astro.id, { question: x.q }); });
-  // Block 1 (hero) is decided only from state that the boot cache and the live `me` both carry (trial, favourites,
-  // recommendation), never from a later network answer, so it never swaps under the user:
-  // trial unused -> free-trial hero; trial used -> favourite astrologer, else the recommendation.
-  // The next predicted window has its own fixed slot right below the hero: painted at once from the last known
-  // list, then updated in place when predictions.list answers.
-  const hero = $('#dhero', v), pslot = $('#dpslot', v);
-  hero.innerHTML = heroHtml();
-  hero.querySelectorAll('[data-start]').forEach(b => b.onclick = () => startSheet(b.dataset.start));
+  // Zodiac card
+  const ed = $('#dzedit', v); if (ed) ed.onclick = () => (Z.editBirth ? Z.editBirth() : go('#/onboard/edit'));
+  $('#dzchg', v).onclick = () => signSheet(p.chart ? moon : -1);
+  // Carousel: tap opens the start-chat sheet with the card's question (busy -> the busy sheet, via startSheet).
+  const car = $('#dcar', v), dots = $('#dcdots', v);
+  car.onclick = e => { const b = e.target.closest('[data-ca]'); if (!b) return; const a = S.astroMap[b.dataset.ca]; if (a) startSheet(a.id, { question: (a.asks || [])[0] || undefined }); };
+  if (dots) {
+    let raf = 0;
+    car.addEventListener('scroll', () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; const first = car.firstElementChild; if (!first) return; const step = first.getBoundingClientRect().width + 12; const i = Math.round(car.scrollLeft / step); dots.querySelectorAll('i').forEach((d, k) => d.classList.toggle('on', k === i)); }); }, { passive: true });
+  }
+  // Predicted window: fixed slot below the carousel, painted at once from the last known list, updated in place.
+  const pslot = $('#dpslot', v);
   const paintPred = up => { const html = up ? predHtml(up) : ''; if (pslot.dataset.k !== html) { pslot.dataset.k = html; pslot.innerHTML = html; } };
   const cachedUp = nextPred(predCache());
   // First launch (no cached list) for a user with a chart: reserve the slot with a shimmer so the card doesn't push content down.
   if (!cachedUp && p.chart && !lsGet(PRED_KEY, null)) { pslot.dataset.k = 'skel'; pslot.innerHTML = '<div class="card col dpred dpskel" aria-busy="true" aria-label="Loading predictions"><span class="dskel" style="width:45%"></span><span class="dskel" style="width:70%;height:18px"></span><span class="dskel" style="width:90%"></span></div>'; }
   else paintPred(cachedUp);
   api('predictions.list').then(r => {
-    const list = Array.isArray(r?.predictions) ? r.predictions : [];
-    predCache(list);
-    if (pslot.isConnected) paintPred(nextPred(list));
+    const list2 = Array.isArray(r?.predictions) ? r.predictions : [];
+    predCache(list2);
+    if (pslot.isConnected) paintPred(nextPred(list2));
   }).catch(() => { if (pslot.dataset.k === 'skel') paintPred(null); });
-  horoP.then(h => { const l = $('#hL', v); if (l) { l.textContent = horoLine(h); l.removeAttribute('aria-busy'); l.removeAttribute('aria-label'); } })
-    .catch(() => { const l = $('#hL', v); if (l && !horoHit) { l.textContent = 'Tap to read today\'s horoscope.'; l.removeAttribute('aria-busy'); l.removeAttribute('aria-label'); } });
+  // Horoscope-driven parts of the zodiac card (luck meter, lucky chips) update in place: same boxes, no jump.
+  if (horoP) horoP.then(h => {
+    const l = $('#hL', v), m = $('#dzluck', v); if (!l || !m) return;
+    const ch = chipsHtml(h), lu = luckHtml(h);
+    if (l.innerHTML !== ch) l.innerHTML = ch; l.removeAttribute('aria-busy'); l.removeAttribute('aria-label');
+    if (m.innerHTML !== lu) m.innerHTML = lu;
+  }).catch(() => {
+    const l = $('#hL', v), m = $('#dzluck', v); if (!l || horoHit) return;
+    l.innerHTML = '<span class="h2z-chip">Tap below for today\'s horoscope</span>'; l.removeAttribute('aria-busy'); l.removeAttribute('aria-label');
+    if (m) m.innerHTML = luckHtml({});
+  });
   // Keep the bell dot and the "Chat in progress" card fresh without blocking first paint.
   recheckLive(v);
 };
@@ -327,10 +462,9 @@ R.home = async () => {
 // dot, which patch() updates in place. app.js re-renders Home only when this changes (see refreshFromNetwork).
 R.home.sig = () => {
   const p = S.profile || {}, c = p.chart || {}, w = S.wallet || {};
-  return JSON.stringify([firstName(), !!p.chart, c.moonS, c.rashi, liveChat()?.astrologer_id || null, heroHtml(),
-    quickQuestions(4).map(x => [x.area, x.astro && x.astro.id]),
-    S.astros.map(a => [a.id, a.first_name, a.short, isBusy(a)]),
-    passOn(), passOn() ? [w.pass_minutes, w.pass_tarot, w.pass_until] : 0, S.meta?.pricing?.pass]);
+  return JSON.stringify([firstName(), !!p.chart, c.moonS, c.rashi, p.dob, uid(), liveChat()?.astrologer_id || null,
+    carouselList().map(a => [a.id, a.name, a.spec, (a.asks || [])[0], isBusy(a), chatMode(a), rateOf(a)]), passMins(),
+    passOn(), passOn() ? [w.pass_minutes, w.pass_tarot, w.pass_until] : 0, w.free_tarot_used, S.meta?.pricing?.pass, S.meta?.pricing?.tarot]);
 };
 R.home.patch = () => {
   const d = $('#dbdot'); if (d) d.hidden = !S.unread;
