@@ -492,7 +492,7 @@ Z.routes.first = async () => {
     FIRST = data;
   }
   const r = data.reading || {};
-  const a = (r.astrologer_id && Z.S.astroMap[r.astrologer_id]) || (data.fallback && Z.S.astroMap.aarohi) || (Z.suggestedAstro && Z.suggestedAstro()) || Z.S.astros[0] || { id: 'aarohi', first_name: 'Aarohi', name: 'Aarohi', rate: 20 };
+  const a = (r.astrologer_id && Z.S.astroMap[r.astrologer_id]) || (Z.suggestedAstro && Z.suggestedAstro()) || Z.S.astros[0] || { id: 'aarohi', first_name: 'Aarohi', name: 'Aarohi', rate: 20 };
   const trialUsed = r.trial_used != null ? r.trial_used : !!(Z.S.wallet && Z.S.wallet.trial_used);
   const secs = r.trial_seconds || (Z.config() && Z.config().trial_seconds) || (p.fast_timers ? 30 : 120);
   const trialLbl = secs < 60 ? `${secs} sec` : `${Math.round(secs / 60)} min`;
@@ -517,7 +517,7 @@ Z.routes.first = async () => {
     ${r.cliffhanger ? `<div class="card ob-cliff"><p class="ob-blur" aria-hidden="true">${esc(r.cliffhanger)}</p><div class="ob-lock"><span>🔒</span><p class="h2">One more thing in your chart…</p><p class="small">${esc(a.first_name)} will tell you in chat</p></div></div>` : ''}`
     : `<div class="card col ob-insight"><p class="h2">Your chart is ready</p><p class="mut">${esc(a.first_name)} will explain in chat what your ${esc(c.cur)} dasha means for ${esc(((p.interests || [])[0] || 'you').toLowerCase())}.</p></div>`}
     <div class="card col ob-match">
-      <div class="row">${Z.avatar(a.id)}<div class="grow"><p class="small">Matched for ${esc((p.interests || []).slice(0, 2).join(', ') || 'you')}</p><p class="h2">${esc(a.name || a.first_name)}</p><p class="small">${esc(a.spec || a.short || '')}</p></div></div>
+      <div class="row">${Z.avatar(a.id)}<div class="grow"><p class="small">Matched for ${esc(((r.matched_for && r.matched_for.length ? r.matched_for : p.interests) || []).slice(0, 3).join(', ') || 'you')}</p><p class="h2">${esc(a.name || a.first_name)}</p><p class="small">${esc(a.spec || a.short || '')}</p></div></div>
       <a class="btn" href="#/astro/${esc(a.id)}">${esc(cta)}</a>
       <a class="link" href="#/home" style="text-align:center">Explore the app</a>
     </div>

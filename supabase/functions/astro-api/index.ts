@@ -85,41 +85,63 @@ async function claude(system: string, messages: { role: "user" | "assistant"; co
 
 // Offline replies (used when no ANTHROPIC_API_KEY is set or the AI call fails): topic-aware, dated, in persona voice.
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-function windowText(seed: number) {
-  const a = new Date(Date.now() + (12 + (seed % 20)) * 864e5), b = new Date(a.getTime() + (30 + (seed % 25)) * 864e5);
-  return `${a.getDate()} ${MONTHS[a.getMonth()]} se ${b.getDate()} ${MONTHS[b.getMonth()]} ${b.getFullYear()} ke beech`;
+type Win = { from: string; to: string };
+// "29 Dec 2026 se 2 Feb 2027" (or "10 Jan se 25 Feb 2027" within one year). parseWindows() reads both forms back.
+function winText(w: Win) {
+  const d = (iso: string) => `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]}`;
+  return w.from.slice(0, 4) === w.to.slice(0, 4) ? `${d(w.from)} se ${d(w.to)} ${w.to.slice(0, 4)}` : `${d(w.from)} ${w.from.slice(0, 4)} se ${d(w.to)} ${w.to.slice(0, 4)}`;
 }
-function offlineReply(q: string, a: any, p: any) {
+// A new window for an area that has no prediction yet: deterministic per user + area, so asking twice gives the same dates.
+function freshWindow(uid: string, area: string): Win {
+  const seed = seedOf(`${uid}|${area}`), from = addDays(istDate(), 12 + (seed % 20));
+  return { from, to: addDays(from, 30 + (seed % 25)) };
+}
+// Offline reply. `fixed` = this user's upcoming predictions by area: an area that already has one reuses its exact window.
+function offlineReply(q: string, a: any, p: any, fixed: Map<string, Win>) {
   const c = p?.chart || {}, name = (p?.name || "").split(" ")[0] || "aap", seed = [...q].reduce((x, ch) => x + ch.charCodeAt(0), 0);
-  const w = windowText(seed), t = q.toLowerCase();
+  const t = q.toLowerCase(), area = areaOf(q);
+  const w = `${winText(fixed.get(area) || freshWindow(p?.user_id || name, area))} ke beech`;
   const pickOne = (arr: string[]) => arr[seed % arr.length];
+  const fem = !MALE.has(a?.id);
   if (/(suicide|khudkushi|marna chahta|marna chahti|self.?harm|jeena nahi)/.test(t))
     return `${name}, aap jo mehsoos kar rahe hain woh bahut important hai, aur aap akele nahi hain. Abhi kundli chhodiye, kripya Tele-MANAS helpline 14416 par baat kijiye, wahan 24 ghante madad milti hai.`;
-  if (/(shaadi|shadi|marriage|vivah|rishta)/.test(t))
-    return pickOne([`${name}, aapke 7th house par is waqt ${c.cur || "Jupiter"} dasha ka asar hai, isliye baat aage badhne ke yog ban rahe hain. ${w} rishta pakka hone ka achha samay hai, khaas kar family ke through aaya proposal.`, `Seedhi baat, ${name}: shaadi ke yog hain aur der nahi hai. ${w} Venus aapke ${c.rashi || "chandra"} rashi se shubh sthiti mein rahega, us waqt jo baat chalegi woh tikegi.`]);
-  if (/(\bex\b|breakup|wapas|pyaar|love|crush|girlfriend|boyfriend|partner)/.test(t))
-    return pickOne([`${name}, main jhooti umeed nahi dungi. Aapke chart mein 5th house abhi thoda bhaari hai, par ${w} Venus ka gochar baat-cheet ka darwaza kholega. Pehla message aap bhej sakte ho, bas pressure mat dalna.`, `Dil ki baat samajh rahi hoon. ${c.rashi || "Aapki"} rashi ke liye ${w} ka samay emotional clarity laayega, us waqt jo faisla loge woh sahi hoga.`]);
-  if (/(job|naukri|career|promotion|interview|office|boss|switch)/.test(t))
-    return pickOne([`${name}, aapke 10th house ko abhi Saturn ka support mil raha hai. ${w} naye offer ya promotion ki baat banne ke strong yog hain, us waqt interviews mein confident rehna.`, `Career mein growth ka pattern saaf hai. ${c.cur || "Current"} mahadasha mein mehnat ka phal der se par pakka milta hai, aur ${w} ek achha mauka saamne aayega.`]);
-  if (/(paisa|money|business|karza|loan|income|salary|invest)/.test(t))
-    return pickOne([`${name}, 2nd aur 11th house ke hisaab se ${w} aamdani badhne ke yog hain. Bada investment ka faisla kisi financial expert se poochkar hi lena, main sirf samay bata sakti hoon.`, `Paisa aayega, bas sahi samay par. ${w} ruka hua paisa wapas aane ya naye source khulne ke yog dikh rahe hain.`]);
-  if (/(videsh|abroad|foreign|visa|canada|usa|uk|australia)/.test(t))
-    return `${name}, aapke 12th house mein Rahu ka prabhav videsh yatra ke yog banata hai. ${w} visa ya bahar se judi koi achhi khabar aa sakti hai, documents pehle se taiyar rakhiye.`;
-  if (/(health|sehat|bimar|tabiyat)/.test(t))
-    return `${name}, sehat ke liye doctor ki salah sabse pehle. Kundli ke hisaab se ${w} energy behtar rahegi; roz thodi der dhoop aur walk se faayda hoga.`;
-  if (/(family|ghar|parivaar|saas|parents|bachche|baby)/.test(t))
-    return `${name}, aapke 4th house par Moon ki drishti ghar mein shanti la rahi hai. ${w} parivaar mein koi achhi khabar ya milan ka yog hai, chhoti baaton ko dil par mat lijiye.`;
   if (/(dosh|manglik|mangal|sade sati|shani|kaal sarp)/.test(t))
     return `${name}, ghabraiye nahi. Aapke ${c.lagna || ""} lagna chart mein koi aisa dosh nahi jo jeevan rok de. Shanivaar ko "Om Sham Shanicharaya Namah" ka jaap aur kisi zaroorat-mand ko daan karna kaafi hai, koi mehenga upay nahi chahiye.`;
+  switch (area) {
+    case "Marriage":
+      return pickOne([`${name}, aapke 7th house par is waqt ${c.cur || "Jupiter"} dasha ka asar hai, isliye baat aage badhne ke yog ban rahe hain. ${w} rishta pakka hone ka achha samay hai, khaas kar family ke through aaya proposal.`, `Seedhi baat, ${name}: shaadi ke yog hain aur der nahi hai. ${w} Venus aapke ${c.rashi || "chandra"} rashi se shubh sthiti mein rahega, us waqt jo baat chalegi woh tikegi.`]);
+    case "Love":
+      return pickOne([`${name}, main jhooti umeed nahi ${fem ? "dungi" : "dunga"}. Aapke chart mein 5th house abhi thoda bhaari hai, par ${w} Venus ka gochar baat-cheet ka darwaza kholega. Pehla message aap bhej sakte ho, bas pressure mat dalna.`, `Dil ki baat samajh ${fem ? "rahi" : "raha"} hoon. ${c.rashi || "Aapki"} rashi ke liye ${w} ka samay emotional clarity laayega, us waqt jo faisla loge woh sahi hoga.`]);
+    case "Career":
+      return pickOne([`${name}, aapke 10th house ko abhi Saturn ka support mil raha hai. ${w} naye offer ya promotion ki baat banne ke strong yog hain, us waqt interviews mein confident rehna.`, `Career mein growth ka pattern saaf hai. ${c.cur || "Current"} mahadasha mein mehnat ka phal der se par pakka milta hai, aur ${w} ek achha mauka saamne aayega.`]);
+    case "Business":
+      return `${name}, 10th aur 7th house ke hisaab se karobaar mein ${w} nayi deal ya badhat ke yog hain. Bade nivesh ka faisla kisi financial expert se poochkar hi lena, main sirf samay bata ${fem ? "sakti" : "sakta"} hoon.`;
+    case "Money":
+      return pickOne([`${name}, 2nd aur 11th house ke hisaab se ${w} aamdani badhne ke yog hain. Bada investment ka faisla kisi financial expert se poochkar hi lena, main sirf samay bata ${fem ? "sakti" : "sakta"} hoon.`, `Paisa aayega, bas sahi samay par. ${w} ruka hua paisa wapas aane ya naye source khulne ke yog dikh rahe hain.`]);
+    case "Foreign settlement":
+      return `${name}, aapke 12th house mein Rahu ka prabhav videsh yatra ke yog banata hai. ${w} visa ya bahar se judi koi achhi khabar aa sakti hai, documents pehle se taiyar rakhiye.`;
+    case "Studies":
+      return `${name}, 5th house aur Budh (Mercury) ki sthiti padhai ke liye achhi hai. ${w} exams ya admission mein mehnat ka poora phal milne ke yog hain, roz ka routine mat todiye.`;
+    case "Health":
+      return `${name}, sehat ke liye doctor ki salah sabse pehle. Kundli ke hisaab se ${w} energy behtar rahegi; roz thodi der dhoop aur walk se faayda hoga.`;
+    case "Family":
+      return `${name}, aapke 4th house par Moon ki drishti ghar mein shanti la rahi hai. ${w} parivaar mein koi achhi khabar ya milan ka yog hai, chhoti baaton ko dil par mat lijiye.`;
+  }
   return pickOne([`${name}, aapka sawaal achha hai. ${c.cur || "Aapki"} mahadasha mein badlav ka samay chal raha hai, aur ${w} cheezein aapke paksh mein ghoomengi. Thoda aur bataiye, kis cheez ki sabse zyada chinta hai?`, `${a?.first_name || "Main"} ki taraf se seedha jawab: ${w} ka samay aapke liye shubh hai, Jupiter aapke ${c.rashi || ""} rashi ko support kar raha hai. Bas pehla kadam aapko uthana hoga.`]);
 }
 
-function brief(p: any, preds: string) {
+function fixedText(fixed: Map<string, Win & { by?: string }>) {
+  if (!fixed.size) return "";
+  return `FIXED PREDICTIONS already given to this user. These are facts. When the user asks about one of these areas, repeat exactly this window with these exact dates; never give a different, shifted or extra window for that area:
+${[...fixed].map(([area, w]) => `- ${area}: ${winText(w)}${w.by ? ` (told by ${w.by})` : ""}`).join("\n")}
+`;
+}
+function brief(p: any, preds: string, fixed: Map<string, Win & { by?: string }> = new Map()) {
   if (!p?.chart) return "User has not shared birth details yet.";
   const c = p.chart;
   return `User: ${p.name || "User"}, ${p.gender || ""}, born ${p.dob} ${p.tob_unknown ? "(birth time unknown)" : p.tob} at ${p.place}. Life areas on their mind: ${(p.interests || []).join(", ") || "not given"}.
 Chart (Vedic, sidereal): Lagna ${c.lagna}, Moon sign ${c.rashi}, Sun in ${c.sun}, Nakshatra ${c.nak} pada ${c.pada}. Planets by house from lagna: ${Object.entries(c.houses).map(([h, v]: any) => "house " + h + ": " + v.join(",")).join("; ")}. Current Vimshottari mahadasha: ${c.cur} until ${c.curTo}. Today is ${new Date().toISOString().slice(0, 10)}.
-Earlier things this user discussed with astrologers (stay consistent, never contradict):
+${fixedText(fixed)}Earlier things this user discussed with astrologers (stay consistent, never contradict):
 ${preds || "- nothing yet"}`;
 }
 function langRule(p: any) {
@@ -127,18 +149,18 @@ function langRule(p: any) {
   if (p?.reply_language === "hindi") return "Reply in simple Hindi written in Devanagari script.";
   return "Reply in natural Hinglish (Hindi in English letters mixed with simple English) unless the user writes in pure English or Hindi script, then match them.";
 }
-function persona(a: any, p: any, preds: string) {
+function persona(a: any, p: any, preds: string, fixed: Map<string, Win & { by?: string }> = new Map()) {
   return `You are ${a.name}, an AI astrologer in the Astro app. Persona: ${a.voice}.
 ${langRule(p)} Write like a WhatsApp chat: 2 to 4 short sentences, no lists, no markdown, no emoji.
 Rules:
 1. Answer the exact question first and directly. Never reply with only a greeting or an unrelated question.
-2. Give specific dated windows of at most 2 months (e.g. "10 Feb se 25 Mar 2027 ke beech") with one short astrological reason from the user's chart (house, planet, dasha or transit).
+2. Give specific dated windows of at most 2 months (e.g. "10 Feb se 25 Mar 2027 ke beech") with one short astrological reason from the user's chart (house, planet, dasha or transit). If the area already has a FIXED PREDICTION below, use exactly that window and never a new one.
 3. Be warm; soften negative outcomes; never predict death, serious illness, accidents or disaster; no fear-selling, no paid pujas, gemstones or remedies that cost money.
 4. If the user mentions self-harm or suicide, stop the reading, respond with care and share the Tele-MANAS helpline 14416.
 5. No medical, legal or investment decisions; suggest a professional.
 6. If asked whether you are human, say you are an AI astrologer trained on Vedic astrology.
 7. Use the user's name sometimes and remember what they told you earlier.
-${brief(p, preds)}`;
+${brief(p, preds, fixed)}`;
 }
 
 // ---------------- shared helpers ----------------
@@ -160,6 +182,35 @@ async function unreadCount(uid: string) {
   const { count } = await admin.from("astro_notifications").select("id", { count: "exact", head: true })
     .eq("user_id", uid).eq("read", false).gte("created_at", new Date(Date.now() - 30 * 864e5).toISOString());
   return count || 0;
+}
+
+// This user's upcoming / active predictions, one per area (the oldest one wins, so the first reading stays the source of truth).
+async function fixedWindows(uid: string, excludeSession: string | null = null) {
+  const q = admin.from("astro_predictions").select("area,window_from,window_to,astrologer_id,session_id,said_at")
+    .eq("user_id", uid).is("outcome", null).gte("window_to", istDate()).order("said_at", { ascending: true }).limit(100);
+  const { data } = await q;
+  const names: Record<string, string> = {};
+  const { data: astros } = await admin.from("astro_astrologers").select("id,first_name");
+  for (const a of (astros || []) as any[]) names[a.id] = a.first_name;
+  const m = new Map<string, Win & { by?: string; id?: string }>();
+  for (const r of (data || []) as any[]) {
+    if (excludeSession && r.session_id === excludeSession) continue;
+    if (!m.has(r.area)) m.set(r.area, { from: r.window_from, to: r.window_to, by: names[r.astrologer_id] });
+  }
+  return m;
+}
+
+// Astrologer for a user's chosen life areas: the best specialist for interests[0] who is online (not busy);
+// if nobody online covers it, try interests[1], [2]. A specialist ranks higher when the area comes earlier in their list.
+const coversArea = (a: any, interest: string) => (a.areas || []).some((x: string) => x === interest || areaOf(x) === areaOf(interest));
+function matchAstrologer(list: any[], interests: string[]) {
+  const online = list.filter(a => !a.busy);
+  for (const it of interests) {
+    const rank = (a: any) => { const i = (a.areas || []).findIndex((x: string) => x === it); return i >= 0 ? i : 50 + (a.areas || []).findIndex((x: string) => areaOf(x) === areaOf(it)); };
+    const c = online.filter(a => coversArea(a, it)).sort((x, y) => rank(x) - rank(y) || x.sort - y.sort);
+    if (c.length) return c[0];
+  }
+  return online.find(a => a.id === "komal") || online[0] || list[0];
 }
 
 // Life areas: keyword detection (user text, interests) and the house each area is read from.
@@ -256,12 +307,21 @@ async function maybeCliffhanger(uid: string, st: any) {
   return { ...st, cliffhanger_sent: true };
 }
 
+// Specialty families: astrologers in the same family are the closest substitutes (Vedic for Vedic, tarot for tarot...).
+const ASTRO_FAMILY: Record<string, string> = { jyotish: "vedic", vishnu: "vedic", aarohi: "heart", neha: "heart", komal: "work", meera: "work", rhea: "tarot" };
 async function busyAlternatives(target: string) {
-  const { data: all } = await admin.from("astro_astrologers").select("id,areas,busy,sort").eq("active", true).order("sort");
+  const { data: all } = await admin.from("astro_astrologers").select("id,areas,busy,sort,spec,short").eq("active", true).order("sort");
   const t = (all || []).find((a: any) => a.id === target) as any;
   const tAreas = new Set<string>(t?.areas || []);
+  const fam = (a: any) => ASTRO_FAMILY[a.id] || (/tarot/i.test(`${a.spec} ${a.short}`) ? "tarot" : /vedic|kundli|dosh/i.test(`${a.spec} ${a.short}`) ? "vedic" : a.id);
+  const tf = t ? fam(t) : "";
   return (all || []).filter((a: any) => a.id !== target && !a.busy)
-    .map((a: any) => ({ id: a.id, score: (a.areas || []).filter((x: string) => tAreas.has(x)).length, sort: a.sort }))
+    .map((a: any) => {
+      const f = fam(a);
+      let score = (a.areas || []).filter((x: string) => tAreas.has(x)).length * 2 + (f === tf ? 5 : 0);
+      if ((f === "tarot") !== (tf === "tarot")) score -= 3; // tarot is a different practice from chart reading
+      return { id: a.id, score, sort: a.sort };
+    })
     .sort((a, b) => b.score - a.score || a.sort - b.sort).slice(0, 3).map(a => a.id);
 }
 
@@ -398,7 +458,7 @@ H["me"] = async ({ req }) => {
     admin.from("astro_profiles").select("*").eq("user_id", uid).single(),
     admin.from("astro_wallets").select("*").eq("user_id", uid).single(),
     admin.from("astro_sessions").select("id").eq("user_id", uid).neq("status", "ended").order("started_at", { ascending: false }).limit(1),
-    admin.from("astro_astrologers").select("id").eq("active", true).eq("busy", true),
+    admin.from("astro_astrologers").select("id,areas,busy,sort").eq("active", true).order("sort"),
     admin.from("astro_payments").select("id", { count: "exact", head: true }).eq("user_id", uid).eq("purpose", "recharge").eq("status", "paid"),
   ]);
   let profile: any = profile0;
@@ -419,7 +479,9 @@ H["me"] = async ({ req }) => {
     }
   }
   // Notify-me requests whose astrologer is free again.
-  const busy = (busyRows || []).map((r: any) => r.id);
+  const astroRows = (busyRows || []) as any[];
+  const busy = astroRows.filter(r => r.busy).map(r => r.id);
+  const suggested = matchAstrologer(astroRows, profile?.interests || []);
   const { data: waits } = await admin.from("astro_notify_requests").select("astrologer_id").eq("user_id", uid).is("notified_at", null);
   for (const w of (waits || []) as any[]) {
     if (busy.includes(w.astrologer_id)) continue;
@@ -432,11 +494,15 @@ H["me"] = async ({ req }) => {
   }
   await autoResolveTickets(uid);
   let session = null;
-  if (live?.[0]) session = await maybeCliffhanger(uid, await rpc("astro_tick", { p_session: live[0].id, p_user: uid, p_end: false }));
+  if (live?.[0]) {
+    const st = await maybeCliffhanger(uid, await rpc("astro_tick", { p_session: live[0].id, p_user: uid, p_end: false }));
+    session = st && !st.error && st.status !== "ended" ? st : null; // an ended (e.g. idle) session is never reported as live
+  }
   return {
     profile, wallet, session, ai_live: !!ai, payments: RZP_ID ? "razorpay_test" : "test",
     pricing: { rate: RATE, tarot: TAROT_PRICE, pass: PASS_PRICE, packs: PACKS, custom_min: CUSTOM_MIN, custom_max: CUSTOM_MAX, first_recharge_bonus: FIRST_BONUS },
     unread: await unreadCount(uid), first_recharge_eligible: (paidRecharges || 0) === 0, busy,
+    suggested_astrologer_id: suggested?.id || null,
   };
 };
 
@@ -510,20 +576,30 @@ H["reading.first"] = async ({ req }) => {
   const uid = await requireUser(req);
   const [p, { data: w }] = await Promise.all([getProfile(uid), admin.from("astro_wallets").select("trial_used").eq("user_id", uid).single()]);
   if (!p?.chart || !p.dob) fail(400, "profile_required");
-  const trial = { trial_seconds: p.fast_timers ? 30 : 120, trial_used: !!w?.trial_used };
-  if (p.first_reading) return { ...p.first_reading, ...trial };
-
-  const chart = p.chart.planets ? p.chart : chartFor(p);
   const interests: string[] = p.interests || [];
-  const area = interests.length ? areaOf(interests[0]) : "Career";
+  const trial = { trial_seconds: p.fast_timers ? 30 : 120, trial_used: !!w?.trial_used, matched_for: interests.slice(0, 3), match_area: interests[0] || null };
   const { data: astros } = await admin.from("astro_astrologers").select("id,first_name,areas,busy,sort").eq("active", true).order("sort");
   const list = (astros || []) as any[];
-  const match = list.find(a => !a.busy && (a.areas || []).some((x: string) => interests.includes(x)))
-    || list.find(a => !a.busy && (a.areas || []).some((x: string) => areaOf(x) === area))
-    || list.find(a => a.id === "komal") || list[0];
+  const match = matchAstrologer(list, interests);
+  if (p.first_reading) {
+    // Readings stored before the matching fix: re-point them when the stored astrologer is not a specialist for the user's first area.
+    const fr = p.first_reading, cur = list.find(a => a.id === fr.astrologer_id);
+    if (interests[0] && match && match.id !== fr.astrologer_id && !(cur && coversArea(cur, interests[0]))) {
+      const fixedFr = { ...fr, astrologer_id: match.id, cliffhanger: cur ? String(fr.cliffhanger || "").split(cur.first_name).join(match.first_name) : fr.cliffhanger };
+      await admin.from("astro_profiles").update({ first_reading: fixedFr }).eq("user_id", uid);
+      await admin.from("astro_predictions").update({ astrologer_id: match.id }).eq("user_id", uid).eq("source", "first_reading");
+      return { ...fixedFr, ...trial };
+    }
+    return { ...fr, ...trial };
+  }
+
+  const chart = p.chart.planets ? p.chart : chartFor(p);
+  const area = interests.length ? areaOf(interests[0]) : "Career";
   const seed = seedOf(p.dob + (p.name || ""));
   const today = istDate();
-  const from = addDays(today, 20 + (seed % 25)), to = addDays(from, 35 + (seed % 21));
+  // Same area already predicted (e.g. the user chatted before opening the first reading): reuse that window.
+  const prior = (await fixedWindows(uid)).get(area);
+  const from = prior?.from || addDays(today, 20 + (seed % 25)), to = prior?.to || addDays(from, 35 + (seed % 21));
   const [house, meaning] = AREA_HOUSE[area] || AREA_HOUSE.General;
   const juS = Math.floor(siderealAt("Ju", Date.now()) / 30), juH = ((juS - chart.lagS + 12) % 12) + 1;
   const reason = `Abhi ${chart.cur} ki mahadasha chal rahi hai, aur Guru (Jupiter) ${RASHI[juS]} mein gochar karte hue aapke ${ordN(juH)} house se ${ordN(house)} house (${meaning}) ko support kar raha hai.`;
@@ -545,7 +621,7 @@ H["reading.first"] = async ({ req }) => {
   const stored = { insight, cliffhanger, astrologer_id: match?.id || "komal" };
   const { data: claimed } = await admin.from("astro_profiles").update({ first_reading: stored }).eq("user_id", uid).is("first_reading", null).select("first_reading");
   if (!claimed?.length) { const again = await getProfile(uid); return { ...(again?.first_reading || stored), ...trial }; }
-  await savePredictions(uid, [{ area, window_from: from, window_to: to, text, astrologer_id: stored.astrologer_id, session_id: null, source: "first_reading" }]);
+  if (!prior) await savePredictions(uid, [{ area, window_from: from, window_to: to, text, astrologer_id: stored.astrologer_id, session_id: null, source: "first_reading" }]);
   return { ...stored, ...trial };
 };
 
@@ -586,7 +662,7 @@ H["chat.send"] = async ({ req, body }) => {
   if (st.error) fail(404, st.error);
   if (st.status !== "active") return { state: st, blocked: true };
   await admin.from("astro_messages").insert({ session_id: st.session_id, user_id: uid, astrologer_id: st.astrologer_id, role: "user", content: text });
-  const { profile, a, hist, preds } = await threadContext(uid, st.astrologer_id);
+  const [{ profile, a, hist, preds }, fixed] = await Promise.all([threadContext(uid, st.astrologer_id), fixedWindows(uid)]);
   // Merge consecutive same-role turns (API requires alternation and a user turn first).
   const msgs: { role: "user" | "assistant"; content: string }[] = [];
   for (const m of hist as any[]) {
@@ -596,11 +672,11 @@ H["chat.send"] = async ({ req, body }) => {
     else msgs.push({ role, content: m.content });
   }
   let reply: string, live = true, why = "";
-  try { reply = await claude(persona(a, profile, preds), msgs, 800); }
+  try { reply = await claude(persona(a, profile, preds, fixed), msgs, 800); }
   catch (e: any) {
     live = false; why = e?.message || String(e);
     if (ai) console.error("ai_error", why);
-    reply = offlineReply(text, a, profile);
+    reply = offlineReply(text, a, profile, fixed);
   }
   await admin.from("astro_messages").insert({ session_id: st.session_id, user_id: uid, astrologer_id: st.astrologer_id, role: "assistant", content: reply, meta: live ? { model: MODEL } : { offline: true, reason: why.slice(0, 120) } });
   const st2 = await maybeCliffhanger(uid, await rpc("astro_tick", { p_session: st.session_id, p_user: uid, p_end: false }));
@@ -625,7 +701,7 @@ async function extractPredictions(uid: string, sessionId: string, astroId: strin
   const { data: msgs } = await admin.from("astro_messages").select("role,content,meta").eq("session_id", sessionId).eq("user_id", uid).neq("role", "system").order("id");
   const found: PredIn[] = [];
   const seen = new Set<string>();
-  const add = (p: PredIn) => { const k = p.window_from + p.window_to; if (seen.has(k) || found.length >= 3) return; seen.add(k); found.push(p); };
+  const add = (p: PredIn) => { const k = p.area; if (seen.has(k) || found.length >= 3) return; seen.add(k); found.push(p); };
   const assistant = (msgs || []).filter((m: any) => m.role === "assistant" && !m.meta?.greeting && !m.meta?.cliffhanger);
   if (!assistant.length) return found;
   if (ai) {
@@ -655,17 +731,41 @@ async function extractPredictions(uid: string, sessionId: string, astroId: strin
 
 H["chat.end"] = async ({ req, body }) => {
   const uid = await requireUser(req);
-  const st = await rpc("astro_tick", { p_session: body.session_id, p_user: uid, p_end: true });
+  // End always works: any live state (active, awaiting_consent, locked). A stale or missing session id ends the user's live chat instead.
+  let st: any = isUuid(body.session_id) ? await rpc("astro_tick", { p_session: body.session_id, p_user: uid, p_end: true }) : { error: "not_found" };
+  if (st.error) {
+    const { data: live } = await admin.from("astro_sessions").select("id").eq("user_id", uid).neq("status", "ended").order("started_at", { ascending: false });
+    for (const r of (live || []) as any[]) { const e = await rpc("astro_tick", { p_session: r.id, p_user: uid, p_end: true }); if (st.error) st = e; }
+  }
   if (st.error) fail(404, st.error);
-  const { data: s } = await admin.from("astro_sessions").select("*").eq("id", st.session_id).eq("user_id", uid).single();
-  const ended = s?.ended_at ? new Date(s.ended_at).getTime() : Date.now();
-  const duration_s = Math.max(0, Math.round((ended - new Date(s!.started_at).getTime()) / 1000));
-  const free_s = Math.min(s!.trial_seconds || 0, duration_s);
-  let { data: preds } = await admin.from("astro_predictions").select(PRED_COLS).eq("user_id", uid).eq("session_id", st.session_id).order("window_from");
-  if (!preds?.length) preds = await savePredictions(uid, await extractPredictions(uid, st.session_id, st.astrologer_id));
-  const { data: next } = await admin.from("astro_predictions").select("window_from").eq("user_id", uid).is("outcome", null)
-    .gte("window_from", istDate()).order("window_from").limit(1);
-  return { state: st, summary: { duration_s, free_s, amount: s!.amount_billed, predictions: preds || [], next_followup: next?.[0]?.window_from || null } };
+  let summary: any = { duration_s: 0, free_s: 0, amount: st.amount_billed || 0, predictions: [], next_followup: null };
+  try {
+    const { data: s } = await admin.from("astro_sessions").select("*").eq("id", st.session_id).eq("user_id", uid).single();
+    const ended = s?.ended_at ? new Date(s.ended_at).getTime() : Date.now();
+    const duration_s = Math.max(0, Math.round((ended - new Date(s?.started_at || ended).getTime()) / 1000));
+    const free_s = Math.min(s?.trial_seconds || 0, duration_s);
+    let { data: preds } = await admin.from("astro_predictions").select(PRED_COLS).eq("user_id", uid).eq("session_id", st.session_id).order("window_from");
+    if (!preds?.length) {
+      // One window per area: an area that already has an upcoming prediction keeps it (shown in the summary), no second window.
+      const fixed = await fixedWindows(uid, st.session_id);
+      const extracted = await extractPredictions(uid, st.session_id, st.astrologer_id);
+      const fresh = extracted.filter(p => !fixed.has(p.area));
+      const repeated = extracted.filter(p => fixed.has(p.area)).map(p => p.area);
+      const saved = await savePredictions(uid, fresh);
+      let old: any[] = [];
+      if (repeated.length) {
+        const { data } = await admin.from("astro_predictions").select(PRED_COLS).eq("user_id", uid).in("area", repeated).is("outcome", null)
+          .gte("window_to", istDate()).order("said_at");
+        const seenA = new Set<string>();
+        old = ((data || []) as any[]).filter(p => !seenA.has(p.area) && !!seenA.add(p.area));
+      }
+      preds = [...old, ...saved].sort((x, y) => String(x.window_from).localeCompare(String(y.window_from)));
+    }
+    const { data: next } = await admin.from("astro_predictions").select("window_from").eq("user_id", uid).is("outcome", null)
+      .gte("window_from", istDate()).order("window_from").limit(1);
+    summary = { duration_s, free_s, amount: s?.amount_billed ?? st.amount_billed ?? 0, predictions: preds || [], next_followup: next?.[0]?.window_from || null };
+  } catch (e) { console.error("chat_end_summary", e); }
+  return { state: st, summary };
 };
 
 const RATE_TAGS = ["Accurate", "Caring", "Too generic", "Contradicted", "Wrong answer"];
@@ -763,7 +863,7 @@ H["pay.confirm"] = async ({ req, body }) => {
   const uid = await requireUser(req);
   const { data: p } = await admin.from("astro_payments").select("*").eq("id", body.payment_id).eq("user_id", uid).single();
   if (!p) fail(404, "not_found");
-  let ok = false, reason: string | null = null, providerPayment: string | null = null;
+  let ok = false, reason: string | null = null, providerPayment: string | null = null, cancelled = false;
   if (p.provider === "test") {
     if (body.outcome === "pending") {
       // Demo of S27: bank has not confirmed yet. pay.status settles it as success after ~8 s.
@@ -773,7 +873,7 @@ H["pay.confirm"] = async ({ req, body }) => {
       return { status: cur?.status || "pending", payment_id: p.id, balance: w?.balance ?? 0, bonus: 0, txn_id: null };
     }
     ok = body.outcome === "success";
-    reason = ok ? null : String(body.reason || "Bank declined (test)").slice(0, 80);
+    reason = ok ? null : String(body.reason || (body.outcome === "cancelled" ? "Checkout closed" : "Bank declined (test)")).slice(0, 80);
     providerPayment = ok ? "test_" + randHex(6) : null;
   } else if (body.razorpay_payment_id && body.razorpay_signature) {
     const expect = await hmacHex(RZP_SECRET, `${p.provider_order_id}|${body.razorpay_payment_id}`);
@@ -782,9 +882,21 @@ H["pay.confirm"] = async ({ req, body }) => {
     providerPayment = body.razorpay_payment_id;
   } else {
     reason = String(body.reason || "Payment cancelled").slice(0, 80);
+    cancelled = true; // checkout dismissed before any payment was made
   }
-  return await rpc("astro_settle_payment", { p_payment: p.id, p_user: uid, p_ok: ok, p_reason: reason, p_provider_payment: providerPayment });
+  // The user closing the checkout is a cancellation, not a failed payment.
+  if (!ok && (body.outcome === "cancelled" || /checkout closed|cancel|dismiss/i.test(reason || ""))) cancelled = true;
+  return await settlePayment({ p_payment: p.id, p_user: uid, p_ok: ok, p_reason: reason, p_provider_payment: providerPayment }, cancelled);
 };
+
+// astro_settle_payment with the p_cancelled flag (migration 20261202d). Falls back to the old 5-argument call if that migration is not applied yet.
+async function settlePayment(args: Record<string, unknown>, cancelled: boolean) {
+  if (!cancelled) return await rpc("astro_settle_payment", args);
+  const { data, error } = await admin.rpc("astro_settle_payment", { ...args, p_cancelled: true });
+  if (!error) return data as any;
+  console.error("settle_cancelled", error.message);
+  return await rpc("astro_settle_payment", args);
+}
 
 H["pay.status"] = async ({ req, body }) => {
   const uid = await requireUser(req);
@@ -794,7 +906,7 @@ H["pay.status"] = async ({ req, body }) => {
   if (p.status === "pending" && p.provider === "test" && Date.now() - new Date(p.pending_at || p.created_at).getTime() >= 8000) {
     return { payment_id: p.id, ...(await rpc("astro_settle_payment", { p_payment: p.id, p_user: uid, p_ok: true, p_reason: null, p_provider_payment: "test_" + randHex(6) })) };
   }
-  if (p.status === "paid" || p.status === "failed") {
+  if (p.status === "paid" || p.status === "failed" || p.status === "cancelled") {
     return { payment_id: p.id, ...(await rpc("astro_settle_payment", { p_payment: p.id, p_user: uid, p_ok: false, p_reason: null, p_provider_payment: null })) };
   }
   return { payment_id: p.id, status: p.status };
@@ -847,10 +959,95 @@ H["ticket.list"] = async ({ req }) => {
 const MAJOR = ["The Fool", "The Magician", "The High Priestess", "The Empress", "The Emperor", "The Hierophant", "The Lovers", "The Chariot", "Strength", "The Hermit", "Wheel of Fortune", "Justice", "The Hanged Man", "Death", "Temperance", "The Devil", "The Tower", "The Star", "The Moon", "The Sun", "Judgement", "The World"];
 const SUITS = ["Wands", "Cups", "Swords", "Pentacles"], RANKS = ["Ace", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Page", "Knight", "Queen", "King"];
 const DECK = [...MAJOR, ...SUITS.flatMap(s => RANKS.map(r => `${r} of ${s}`))];
-const SUIT_HINT: Record<string, string> = {
-  Cups: "dil aur emotions", Wands: "josh aur naye kadam", Swords: "soch aur faisle", Pentacles: "paisa aur stability",
+// Offline tarot: card meaning (major arcana table, or suit theme + rank) combined with the topic and the card's position.
+const MAJOR_MEAN: Record<string, [string, string]> = { // [upright, reversed]
+  "The Fool": ["ek nayi shuruaat aur bina dar ke pehla kadam", "jaldbaazi; bina soche chhalaang mat lagao"],
+  "The Magician": ["aapke haath mein saare tools hain, ab action ka samay", "talent hai par focus bikhar raha hai"],
+  "The High Priestess": ["andar ki awaaz aur intuition, jo dikh raha hai usse zyada chhupa hai", "apni intuition ko ignore kar rahe ho"],
+  "The Empress": ["growth, care aur cheezon ka phalna-phoolna", "khud ko neglect kar rahe ho, pehle apna khayal"],
+  "The Emperor": ["structure, discipline aur mazboot faisle", "zidd ya control ki ladai"],
+  "The Hierophant": ["parampara, mentor ki salah aur sahi raasta", "purane niyam todne ka mann"],
+  "The Lovers": ["dil se juda ek important choice aur gehra rishta", "dil aur dimaag mein takraav"],
+  "The Chariot": ["determination se jeet, aage badhne ki speed", "disha ka confusion, pehle ek target chuno"],
+  "Strength": ["andar ki himmat aur pyaar se sambhaalna", "self-doubt, apni taakat bhool rahe ho"],
+  "The Hermit": ["thoda ruk kar khud se jawab dhoondhna", "zaroorat se zyada akelapan"],
+  "Wheel of Fortune": ["kismat ka pahiya ghoom raha hai, badlav aapke paksh mein", "abhi ka ulta daur temporary hai"],
+  "Justice": ["sach, balance aur sahi faisla", "kisi baat mein imbalance ya adhoori sachai"],
+  "The Hanged Man": ["ruk kar nazariya badalna, intezaar mein bhi seekh", "atke hue ho, chhodna seekho"],
+  "Death": ["ek chapter ka khatam hona taaki naya shuru ho", "badlav se ladna band karo"],
+  "Temperance": ["dheeraj aur santulan, cheezein dheere dheere judengi", "extremes se bacho"],
+  "The Devil": ["kisi aadat, dar ya rishte ki pakad", "us bandhan se nikalne ki shuruaat"],
+  "The Tower": ["achanak badlav jo jhooti neev hata deta hai", "badlav ko taalne se dabaav badhega"],
+  "The Star": ["umeed, healing aur naya bharosa", "umeed kam ho rahi hai, par roshni bujhi nahi"],
+  "The Moon": ["confusion aur dar, sab kuch saaf nahi dikh raha", "dhund chhat rahi hai, sach saamne aayega"],
+  "The Sun": ["khushi, safalta aur saaf jawab: haan", "khushi thodi der se, par aayegi"],
+  "Judgement": ["ek wake-up call, purani baat ka hisaab aur naya mauka", "khud ko maaf karna seekho"],
+  "The World": ["ek cycle poori hona, manzil paas", "aakhri kadam baaki hai, adhoora mat chhodo"],
 };
-const cardHint = (name: string) => SUIT_HINT[Object.keys(SUIT_HINT).find(s => name.endsWith(s)) || ""] || "bada badlav aur seekh";
+const SUIT_THEME: Record<string, [string, string]> = { // [theme, what it tells about life areas]
+  Wands: ["josh, career aur energy", "kaam, naye projects aur aage badhne ki aag"],
+  Cups: ["pyaar aur emotions", "rishte, dil ki baatein aur feelings"],
+  Swords: ["conflict, soch aur faisle", "mushkil baatcheet, tension aur clear sochna"],
+  Pentacles: ["paisa, kaam aur stability", "income, job security aur practical cheezein"],
+};
+const RANK_MEAN: Record<string, [string, string]> = { // [upright, reversed]
+  Ace: ["ek bilkul nayi shuruaat", "shuruaat mein deri"], Two: ["do raaston ke beech chunaav ya partnership", "faisla taal rahe ho"],
+  Three: ["growth aur logon ka saath", "team ya teesre insaan se uljhan"], Four: ["thehraav aur stability", "jagah par atak jaana"],
+  Five: ["takraav ya nuksaan ka chhota daur", "jhagda khatam hone ki taraf"], Six: ["sudhaar, madad aur aage badhna", "purani baat mein atke ho"],
+  Seven: ["chunauti, apni jagah par tike rehna", "thakaan, strategy badlo"], Eight: ["tezi se movement aur mehnat", "speed ruki hui hai"],
+  Nine: ["manzil ke bilkul paas", "aakhri hurdle ki chinta"], Ten: ["ek cycle ka climax, bojh ya poornata", "bojh halka karne ka samay"],
+  Page: ["naya message, seekhne ka mauka", "adhoori ya galat khabar"], Knight: ["tez action aur pehal", "jaldbaazi ya bechaini"],
+  Queen: ["samajhdaari aur care se sambhaalna", "emotions par control kam"], King: ["maturity, control aur leadership", "zid ya control ka galat istemaal"],
+};
+const TOPIC_FOCUS: Record<string, string> = {
+  Love: "aapke rishte", Marriage: "shaadi ki baat", Career: "aapke career", Money: "paise ke maamle", Business: "aapke business",
+  Family: "ghar-parivaar", Health: "aapki energy aur mann", Studies: "padhai", "Foreign settlement": "videsh ke plan", General: "aapki life",
+};
+// Which suit speaks most to a life area (used to pick the card a follow-up question is about).
+const AREA_SUIT: Record<string, string> = { Love: "Cups", Marriage: "Cups", Family: "Cups", Career: "Wands", Studies: "Wands", "Foreign settlement": "Wands", Money: "Pentacles", Business: "Pentacles", Health: "Wands" };
+const topicArea = (topic: string, question = "") => { const q = areaOf(question); if (q !== "General") return q; return AREA_HOUSE[topic] ? topic : areaOf(topic); };
+function cardMeaning(c: any) {
+  const m = MAJOR_MEAN[c.name];
+  if (m) return c.reversed ? m[1] : m[0];
+  const [rank, , suit] = String(c.name).split(" ");
+  const r = RANK_MEAN[rank] || ["badlav", "rukawat"], th = SUIT_THEME[suit] || ["badlav", "life"];
+  return `${c.reversed ? r[1] : r[0]}, ${th[0]} ke maamle mein`;
+}
+const cardSuit = (name: string) => SUITS.find(x => name.endsWith(x)) || "";
+function offlineTarotReading(cards: any[], topic: string, question: string, name: string) {
+  const area = topicArea(topic, question), focus = TOPIC_FOCUS[area] || TOPIC_FOCUS.General;
+  const lead: Record<string, string> = { Past: `Past mein ${focus} par`, Present: `Abhi ${focus} mein`, Future: `Aage chal kar ${focus} mein` };
+  const tail = (c: any) => {
+    const suit = cardSuit(c.name);
+    if (!suit) return c.position === "Future" ? "Yeh major card hai, matlab yeh badlav bada aur tikne wala hoga." : "Yeh major card hai, isliye is baat ko halke mein mat lo.";
+    if (AREA_SUIT[area] === suit) return `${suit} seedha ${focus} se juda suit hai, isliye yeh card aapke sawaal ka sabse direct jawab hai.`;
+    return `${suit} yahan ${SUIT_THEME[suit][1]} ki taraf ishaara kar raha hai, jo ${focus} ko bhi chhoo raha hai.`;
+  };
+  const paras = cards.map(c => `${c.name}${c.reversed ? " (ulta)" : ""}, ${c.position}: ${lead[c.position] || "Is position par"} yeh card kehta hai: ${cardMeaning(c)}. ${tail(c)}`);
+  const fut = cards.find(c => c.position === "Future") || cards[cards.length - 1];
+  const advice: Record<string, string> = {
+    Love: "dil ki baat seedhe aur pyaar se kaho, andaaze mat lagao.", Marriage: "family se khul kar baat karo, jaldbaazi mein haan ya na mat bolo.",
+    Career: "agla professional kadam plan ke saath uthao, mauka aaye toh haan kehna.", Money: "kharch aur bachat ka hisaab saaf rakho, bade nivesh se pehle expert se poocho.",
+    Business: "ek clear plan aur sahi partner ke saath aage badho.", Family: "chhoti baaton ko dil par mat lo, pehla kadam aap uthao.",
+    Health: "routine aur neend theek rakho, kuch bhi serious lage toh doctor se milo.", Studies: "roz thoda padho, consistency hi jeet hai.",
+    "Foreign settlement": "documents aur plan pehle se taiyar rakho.", General: "jo kaam taal rahe ho, use ab shuru karo.",
+  };
+  const q = question ? ` "${question.slice(0, 80)}" ke liye` : "";
+  return paras.join("\n\n") + `\n\n${name ? name + ", " : ""}${q ? q.trim() + " " : ""}cards ka saar: ${fut ? `${fut.name} ${fut.reversed ? "ulta hai, toh thoda dheeraj" : "seedha hai, toh energy aapke saath hai"}` : "samay aapke saath hai"}. Meri salah: ${advice[area] || advice.General}`;
+}
+function offlineTarotFollowup(cards: any[], topic: string, text: string, name: string) {
+  const area = areaOf(text) !== "General" ? areaOf(text) : topicArea(topic);
+  const focus = TOPIC_FOCUS[area] || TOPIC_FOCUS.General;
+  const want = /kab|when|samay|time/i.test(text) ? "Future" : /kyun|why|pehle|past/i.test(text) ? "Past" : "";
+  const c = cards.find(x => AREA_SUIT[area] && cardSuit(x.name) === AREA_SUIT[area])
+    || (want && cards.find(x => x.position === want))
+    || cards.find(x => !cardSuit(x.name))
+    || cards[seedOf(text) % Math.max(1, cards.length)] || { name: "The Star", position: "Future", reversed: false };
+  const timing = /kab|when|samay|time/i.test(text)
+    ? (c.position === "Future" ? (c.reversed ? " Timing ke hisaab se thoda intezaar hai, jaldbaazi mat karo." : " Timing ke hisaab se yeh jaldi khulne wali baat hai, agle kuch hafton mein ishaara milega.") : " Timing ke liye Future card dekho: woh keh raha hai ki pehle abhi wali baat sulajhni hai.")
+    : "";
+  return `${name ? name + ", " : ""}${focus} ke is sawaal par ${c.name}${c.reversed ? " (ulta)" : ""} jo ${c.position} position mein hai, sabse zyada bol raha hai: ${cardMeaning(c)}.${timing} ${c.reversed ? "Ulta card kehta hai pehle andar ki uljhan suljhao, phir kadam uthao." : "Seedha card kehta hai energy aapke saath hai, pehla kadam aap uthao."}`;
+}
 
 H["tarot.draw"] = async ({ req, body }) => {
   const uid = await requireUser(req);
@@ -875,7 +1072,7 @@ H["tarot.draw"] = async ({ req, body }) => {
     );
   } catch (e) {
     live = false; if (ai) console.error("tarot_ai", e);
-    reading = cards.map(c => `${c.name} (${c.position}): ${c.position === "Future" ? "aage ka raasta khul raha hai, bas ek kadam aapko uthana hai." : c.position === "Present" ? "abhi aap ek decision ke beech mein ho, dil ki suno." : "jo beet gaya usne aapko mazboot banaya hai."}`).join("\n\n") + "\n\nCards keh rahe hain: dhairya rakho, sahi samay paas hai.";
+    reading = offlineTarotReading(cards, topic, question, (profile?.name || "").split(" ")[0]);
   }
   const charged = await rpc("astro_tarot_charge", { p_user: uid, p_price: TAROT_PRICE, p_commit: true });
   if (!charged.ok) fail(402, "need_recharge", charged);
@@ -914,10 +1111,7 @@ ${langRule(prof)} Answer in 2 to 3 short sentences, tied to a specific card. No 
       msgs, 400);
   } catch (e) {
     live = false; if (ai) console.error("tarot_ask_ai", e);
-    const c = cards.length ? cards[seedOf(text) % cards.length] : { name: "The Star", position: "Future" };
-    const area = areaOf(text);
-    const lead = area === "General" ? "Is sawaal par" : `${area} ke baare mein`;
-    reply = `${lead}, ${c.name} (${c.position}) sabse zyada bol raha hai, yeh card ${cardHint(c.name)} ka hai. ${c.reversed ? "Ulta aaya hai, matlab abhi thoda ruk kar sochna behtar hai, jaldi mat karo." : "Seedha aaya hai, matlab energy aapke saath hai, bas pehla kadam uthao."} Agle kuch hafton mein ${(prof?.name || "").split(" ")[0] || "aapko"} clarity milegi, dil ki suno par dimaag saath rakho.`;
+    reply = offlineTarotFollowup(cards, String(r.topic || "General"), text, (prof?.name || "").split(" ")[0]);
   }
   const at = new Date().toISOString();
   const followups = [...((r.followups || []) as any[]), { role: "user", text, at }, { role: "assistant", text: reply, at, charged, live }];

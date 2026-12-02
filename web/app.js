@@ -230,8 +230,13 @@ routes.onboard = async (mode) => {
 
 // ---------- home ----------
 function suggestedAstro() {
+  const sid = S.me?.suggested_astrologer_id; if (sid && S.astroMap[sid]) return S.astroMap[sid];
   const it = S.profile?.interests || [];
-  for (const a of S.astros) if ((a.areas || []).some(x => it.includes(x))) return a;
+  // Best specialist for the first chosen area (earlier position in their list wins), then the next areas.
+  for (const area of it) {
+    const c = S.astros.filter(a => (a.areas || []).includes(area) && !(S.busy || []).includes(a.id)).sort((x, y) => x.areas.indexOf(area) - y.areas.indexOf(area));
+    if (c.length) return c[0];
+  }
   return S.astroMap.aarohi || S.astros[0];
 }
 const pricingLine = a => !S.wallet?.trial_used ? `<span class="tag g">First chat ${S.profile?.fast_timers ? '30 sec' : '2 min'} free</span>` : passOn() && S.wallet.pass_minutes > 0 ? `<span class="tag m">Zo Pass · ${S.wallet.pass_minutes} min left</span>` : `<span class="tag">${rupee(a.rate)}/min</span>`;
