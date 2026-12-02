@@ -12,7 +12,11 @@ Object.assign(Z.ERR, {
 });
 
 // ---------- shared helpers ----------
-const DEF = { rate: 20, tarot: 49, pass: 199, packs: [50, 100, 200, 500, 1000], custom_min: 50, custom_max: 10000, first_recharge_bonus: { pct: 50, cap: 100 } };
+const DEF = { rate: 20, tarot: 49, pass: 199, packs: [50, 100, 200, 500, 1000], custom_min: 50, custom_max: 10000, first_recharge_bonus: { pct: 20, cap: 200 } };
+// Per-astrologer chat rates (astro_astrologers.rate) as [lowest, highest]; falls back to the configured rate.
+const rateRange = () => { const r = (S.astros || []).filter(a => a.active !== false).map(a => Number(a.rate)).filter(n => n > 0); return r.length ? [Math.min(...r), Math.max(...r)] : [price('rate'), price('rate')]; };
+const rateRangeTxt = () => { const [lo, hi] = rateRange(); return lo === hi ? `${rupee(lo)}/min` : `${rupee(lo)}–${hi}/min`; };
+Z.rateRange = rateRange;
 let cfgP = null;
 // Public config with safe defaults when the action is not deployed yet.
 const cfg = () => (cfgP = cfgP || api('config').then(c => ({ ...DEF, ...(c || {}) })).catch(() => ({ ...DEF })));
@@ -31,7 +35,7 @@ Z.meX = (force = false) => {
   }).catch(() => { meP = null; return S.meX || {}; });
   return meP;
 };
-const bonusFor = (amt, c, elig) => elig && c.first_recharge_bonus ? Math.min(c.first_recharge_bonus.cap || 100, Math.floor(amt * (c.first_recharge_bonus.pct || 50) / 100)) : 0;
+const bonusFor = (amt, c, elig) => elig && c.first_recharge_bonus ? Math.min(c.first_recharge_bonus.cap || 200, Math.floor(amt * (c.first_recharge_bonus.pct || 20) / 100)) : 0;
 const passOn = () => Z.passOn();
 const shortId = id => String(id || '').replace(/-/g, '').slice(0, 10).toUpperCase();
 const LOCK = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
@@ -332,9 +336,10 @@ let txCache = [];
 Z.routes.wallet = async (arg) => {
   if (arg === '?pass') return Z.go('#/pass');
   await Z.refreshWallet();
-  const w = S.wallet || {}, rate = price('rate');
+  const w = S.wallet || {}, [lo, hi] = rateRange(), bal = Number(w.balance) || 0;
+  const minsLine = bal >= lo ? `≈ ${Math.floor(bal / hi) === Math.floor(bal / lo) ? Math.floor(bal / lo) : `${Math.floor(bal / hi)}–${Math.floor(bal / lo)}`} min of chat at ${rateRangeTxt()}` : `Chat from ${rupee(lo)}/min`;
   const v = setView(`${topbar('Wallet')}<div class="scroll">
-    <div class="card col zm-balcard"><p class="small">Wallet balance</p><p class="bal" data-bal>${rupee(w.balance)}</p><p class="small">≈ ${Math.floor((w.balance || 0) / rate)} min of chat at ${rupee(rate)}/min</p><button class="btn" id="add">Add money</button><p class="small" style="text-align:center">Test mode. No real money moves.</p></div>
+    <div class="card col zm-balcard"><p class="small">Wallet balance</p><p class="bal" data-bal>${rupee(w.balance)}</p><p class="small">${esc(minsLine)}</p><button class="btn" id="add">Add money</button><p class="small" style="text-align:center">Test mode. No real money moves.</p></div>
     ${passOn() ? `<a class="zp" href="#/pass"><div class="grow"><p class="t">ZO PASS ACTIVE</p><p class="small" style="color:#FFE7BF">${esc(w.pass_minutes)} chat min · ${esc(w.pass_tarot)} Tarot left</p><p class="small" style="color:#FFE7BF">Valid till ${esc(fmtD(w.pass_until))} · auto-renew off</p></div><span class="btn3">Extend</span></a>`
       : `<a class="zp" href="#/pass"><div class="grow"><p class="t">ZO PASS</p><p class="small" style="color:#FFE7BF">30 chat minutes · 3 Tarot · full Kundli · 30 days</p><p class="small" style="color:#FFE7BF;margin-top:4px">One-time payment. No auto-renew.</p></div><div style="text-align:right"><p class="p">${rupee(price('pass'))}</p><span class="small">/30 days</span></div></a>`}
     <div class="row"><p class="sec grow">Transactions</p></div>
@@ -420,20 +425,29 @@ function downloadInvoice(i) {
 }
 
 // ---------- S26 Add money ----------
-Z.rechargeSheet = function rechargeSheet({ need = 0, reason = '', after } = {}) {
+// Default pack: with a known need, the smallest pack that covers the shortfall (₹49 Tarot at ₹0 -> ₹50); otherwise ₹100.
+const defaultPack = (packs, need, bal) => {
+  const ps = [...packs].map(Number).filter(p => p > 0).sort((a, b) => a - b);
+  if (!(Number(need) > 0)) return ps.find(p => p >= 100) || ps[ps.length - 1];
+  const short = Math.max(1, Math.ceil(Number(need) - (Number(bal) || 0)));
+  return ps.find(p => p >= short) || ps[ps.length - 1];
+};
+Z.defaultPack = defaultPack;
+Z.rechargeSheet = function rechargeSheet({ need = 0, reason = '', after, rate = 0 } = {}) {
   let c = { ...DEF, packs: S.meta?.pricing?.packs || DEF.packs };
   let elig = S.meX?.first_recharge_eligible;
-  let amt = c.packs.find(p => p >= Math.max(need, 100)) || c.packs[1], custom = false;
+  let amt = defaultPack(c.packs, need, S.wallet?.balance), custom = false;
   const sh = openSheet(`<div class="row"><p class="h2 grow">Add money</p><span class="tag r">TEST MODE</span></div>${reason ? `<p class="mut">${esc(reason)}</p>` : ''}
     <div id="frb"></div>
-    <p class="small">Balance <b data-bal>${rupee(S.wallet?.balance)}</b> · Chat ${rupee(price('rate'))}/min</p>
+    <p class="small">Balance <b data-bal>${rupee(S.wallet?.balance)}</b> · ${rate > 0 ? `Chat ${rupee(rate)}/min` : `Chat from ${rupee(rateRange()[0])}/min`}</p>
     <div class="packs" id="pk"></div>
     <div class="fld" id="cw" hidden><label for="ca">Enter amount (₹${c.custom_min} to ₹${Number(c.custom_max).toLocaleString('en-IN')})</label><input id="ca" class="inp" inputmode="numeric" maxlength="5" placeholder="e.g. 300"><p class="err-t" id="ce" hidden></p></div>
     <button class="btn" id="pay"></button>
     <p class="small" style="text-align:center">All amounts include 18% GST. Test mode: no real money moves.</p>`);
-  const minutes = a => Math.floor(a / price('rate'));
+  const minRate = rate > 0 ? rate : rateRange()[0];
+  const minutes = a => Math.floor(a / minRate);
   const draw = () => {
-    const bonusTxt = a => { const b = bonusFor(a, c, elig); return b ? `<small class="ok">+${rupee(b)} bonus</small>` : `<small>${minutes(a)} min chat</small>`; };
+    const bonusTxt = a => { const b = bonusFor(a, c, elig); return b ? `<small class="ok">+${rupee(b)} bonus</small>` : `<small>${rate > 0 ? '' : 'up to '}${minutes(a)} min chat</small>`; };
     $('#pk', sh).innerHTML = c.packs.map(p => `<button class="pack${!custom && p === amt ? ' on' : ''}" data-p="${p}">${rupee(p)}${bonusTxt(p)}</button>`).join('') + `<button class="pack${custom ? ' on' : ''}" data-p="custom">Custom<small>₹${c.custom_min}+</small></button>`;
     $('#frb', sh).innerHTML = elig && c.first_recharge_bonus ? `<div class="zm-bonus"><b>First recharge bonus</b><span>Get ${c.first_recharge_bonus.pct}% extra, up to ${rupee(c.first_recharge_bonus.cap)}, on your first recharge.</span></div>` : '';
     $('#cw', sh).hidden = !custom;
@@ -454,7 +468,7 @@ Z.rechargeSheet = function rechargeSheet({ need = 0, reason = '', after } = {}) 
   $('#ca', sh).oninput = validate;
   $('#pay', sh).onclick = () => { if (!amt) return; closeSheet(); Z.payFlow('recharge', amt, after); };
   draw();
-  cfg().then(x => { if (!sh.isConnected) return; c = { ...x, packs: x.packs || c.packs }; if (!c.packs.includes(amt) && !custom) amt = c.packs.find(p => p >= Math.max(need, 100)) || c.packs[1]; draw(); });
+  cfg().then(x => { if (!sh.isConnected) return; c = { ...x, packs: x.packs || c.packs }; if (!c.packs.includes(amt) && !custom) amt = defaultPack(c.packs, need, S.wallet?.balance); draw(); });
   if (elig === undefined) Z.meX(true).then(m => { if (!sh.isConnected) return; elig = !!m.first_recharge_eligible; draw(); });
 };
 
@@ -570,7 +584,7 @@ function razorpay(order, after) {
 Z.routes.pass = async () => {
   await Z.refreshWallet();
   const w = S.wallet || {}, on = passOn(), P = price('pass');
-  const rows = [['Chat with astrologers', `${rupee(price('rate'))}/min`, '30 minutes included'], ['Tarot readings', `${rupee(price('tarot'))} each (first free)`, '3 readings included'], ['Kundli', 'Chart, Lagna, Rashi, Nakshatra', 'Full: planets, dasha, dosh'], ['Validity', '-', '30 days'], ['Auto-renew', '-', 'Never']];
+  const rows = [['Chat with astrologers', rateRangeTxt(), '30 minutes included'], ['Tarot readings', `${rupee(price('tarot'))} each (first free)`, '3 readings included'], ['Kundli', 'Chart, Lagna, Rashi, Nakshatra', 'Full: planets, dasha, dosh'], ['Validity', '-', '30 days'], ['Auto-renew', '-', 'Never']];
   const v = setView(`${topbar('Zo Pass')}<div class="scroll">
     <div class="zp zm-passhero"><div class="grow"><p class="t">ZO PASS</p><p class="small" style="color:#FFE7BF">30 chat minutes · 3 Tarot · full Kundli</p></div><div style="text-align:right"><p class="p">${rupee(P)}</p><span class="small">/30 days</span></div></div>
     ${on ? `<div class="card col zm-active"><div class="row"><span class="tag g">ACTIVE</span><p class="h2 grow" style="font-size:15px">Valid till ${esc(fmtD(w.pass_until))}</p></div><div class="kv"><span>Chat minutes left</span><span>${esc(w.pass_minutes)}</span></div><div class="kv"><span>Tarot readings left</span><span>${esc(w.pass_tarot)}</span></div><p class="small">Extending adds 30 days from ${esc(fmtD(w.pass_until))}, plus 30 minutes and 3 Tarot.</p></div>` : ''}

@@ -18,7 +18,7 @@ const PEPPER = Deno.env.get("ASTRO_OTP_PEPPER") || SERVICE_KEY.slice(-16);
 const TAROT_PRICE = 49, PASS_PRICE = 199, RATE = 20;
 const PACKS = [50, 100, 200, 500, 1000];
 const CUSTOM_MIN = 50, CUSTOM_MAX = 10000;
-const FIRST_BONUS = { pct: 50, cap: 100 };
+const FIRST_BONUS = { pct: 20, cap: 200 };
 const MIN_VERSION = Deno.env.get("ASTRO_MIN_VERSION") || "1.0.0";
 const LATEST_VERSION = Deno.env.get("ASTRO_LATEST_VERSION") || "1.0.0";
 // Optional maintenance window, e.g. ASTRO_MAINTENANCE='{"until":"2026-12-03T10:00:00Z","message":"..."}'
@@ -265,6 +265,30 @@ function sentenceWith(text: string, frag: string) {
   return text.split(/(?<=[.!?।])\s+/).find(s => s.includes(frag)) || text.slice(0, 320);
 }
 
+// Window reminders. Each one is tied to its prediction by its link (#/predictions/p-<id>), so `me` can tell whether
+// it was already sent without a schema change. Sent at save time if the window starts within 7 days, else from `me`
+// once the window is 3 days away (or open, while it has not ended).
+const WINDOW_SOON_SAVE = 7, WINDOW_SOON_LAZY = 3;
+const predLink = (id: string) => `#/predictions/p-${id}`;
+const daysUntil = (iso: string) => Math.round((Date.parse(iso.slice(0, 10) + "T00:00:00Z") - Date.parse(istDate() + "T00:00:00Z")) / 864e5);
+async function windowNotify(uid: string, p: any) {
+  const d = daysUntil(p.window_from);
+  const when = d > 1 ? `${d} din mein, ${fmtD(p.window_from)} se` : d === 1 ? `kal, ${fmtD(p.window_from)} se` : d === 0 ? "aaj se" : `${fmtD(p.window_from)} se`;
+  const title = d >= 0 ? `${p.area} window khulne wala hai` : `${p.area} window khul gaya hai`;
+  const body = d >= 0 ? `Aapka predicted samay ${when} shuru ho raha hai (${fmtD(p.window_to)} tak). Taiyaar rahiye!` : `Aapka predicted samay ${when} chal raha hai, ${fmtD(p.window_to)} tak.`;
+  await notify(uid, "window", title, body, predLink(p.id));
+}
+async function windowReminders(uid: string) {
+  const today = istDate(), soon = new Date(Date.parse(today + "T00:00:00Z") + WINDOW_SOON_LAZY * 864e5).toISOString().slice(0, 10);
+  const { data: preds } = await admin.from("astro_predictions").select("id,area,window_from,window_to")
+    .eq("user_id", uid).is("outcome", null).lte("window_from", soon).gte("window_to", today).limit(20);
+  if (!preds?.length) return;
+  const { data: sent } = await admin.from("astro_notifications").select("link").eq("user_id", uid).eq("kind", "window")
+    .in("link", preds.map((p: any) => predLink(p.id)));
+  const have = new Set((sent || []).map((n: any) => n.link));
+  for (const p of preds as any[]) if (!have.has(predLink(p.id))) await windowNotify(uid, p);
+}
+
 type PredIn = { area: string; window_from: string; window_to: string; text: string; astrologer_id: string | null; session_id?: string | null; source: "first_reading" | "chat" };
 const PRED_COLS = "id,area,window_from,window_to,text,astrologer_id,said_at,source,outcome,session_id";
 async function savePredictions(uid: string, list: PredIn[]) {
@@ -272,9 +296,9 @@ async function savePredictions(uid: string, list: PredIn[]) {
   const { data, error } = await admin.from("astro_predictions").insert(list.map(p => ({ ...p, user_id: uid }))).select(PRED_COLS);
   if (error) { console.error("pred_insert", error); return []; }
   for (const p of data as any[]) {
-    await notify(uid, "prediction", `Prediction saved: ${p.area}`, `${fmtD(p.window_from)} se ${fmtD(p.window_to)}: ${String(p.text).slice(0, 120)}`, "#/predictions");
-    // Demo: the "window opening soon" reminder is seeded at save time instead of being scheduled.
-    await notify(uid, "window", `${p.area} window khulne wala hai`, `Aapka predicted samay ${fmtD(p.window_from)} se shuru ho raha hai. Taiyaar rahiye!`, "#/predictions");
+    await notify(uid, "prediction", "Prediction saved", `${p.area}: ${fmtD(p.window_from)} to ${fmtD(p.window_to)}. We'll remind you before it starts.`, predLink(p.id));
+    // "Window opening soon" only when the window really is close; later windows get it lazily from `me` (windowReminders).
+    if (daysUntil(p.window_from) <= WINDOW_SOON_SAVE) await windowNotify(uid, p);
   }
   return data as any[];
 }
@@ -483,8 +507,9 @@ H["me"] = async ({ req }) => {
   const busy = astroRows.filter(r => r.busy).map(r => r.id);
   const suggested = matchAstrologer(astroRows, profile?.interests || []);
   const { data: waits } = await admin.from("astro_notify_requests").select("astrologer_id").eq("user_id", uid).is("notified_at", null);
+  const notifyWaiting: string[] = [];
   for (const w of (waits || []) as any[]) {
-    if (busy.includes(w.astrologer_id)) continue;
+    if (busy.includes(w.astrologer_id)) { notifyWaiting.push(w.astrologer_id); continue; }
     const { data: upd } = await admin.from("astro_notify_requests").update({ notified_at: new Date().toISOString() })
       .eq("user_id", uid).eq("astrologer_id", w.astrologer_id).is("notified_at", null).select("astrologer_id");
     if (upd?.length) {
@@ -493,6 +518,7 @@ H["me"] = async ({ req }) => {
     }
   }
   await autoResolveTickets(uid);
+  await windowReminders(uid).catch(e => console.error("window_reminders", e));
   let session = null;
   if (live?.[0]) {
     const st = await maybeCliffhanger(uid, await rpc("astro_tick", { p_session: live[0].id, p_user: uid, p_end: false }));
@@ -502,7 +528,7 @@ H["me"] = async ({ req }) => {
     profile, wallet, session, ai_live: !!ai, payments: RZP_ID ? "razorpay_test" : "test",
     pricing: { rate: RATE, tarot: TAROT_PRICE, pass: PASS_PRICE, packs: PACKS, custom_min: CUSTOM_MIN, custom_max: CUSTOM_MAX, first_recharge_bonus: FIRST_BONUS },
     unread: await unreadCount(uid), first_recharge_eligible: (paidRecharges || 0) === 0, busy,
-    suggested_astrologer_id: suggested?.id || null,
+    suggested_astrologer_id: suggested?.id || null, notify_waiting: notifyWaiting,
   };
 };
 

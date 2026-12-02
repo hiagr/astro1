@@ -66,7 +66,7 @@ All need a signed-in user unless marked public. Response JSON shown.
 
 ### Money (S25 to S28)
 - `pay.create {purpose:'recharge', amount}` accepts packs or a custom amount within `custom_min..custom_max`.
-- First successful recharge gets a bonus of 50% capped at ₹100, as a separate credit transaction labelled "First recharge bonus". `pay.confirm` response adds `bonus`, `balance`, `txn_id`.
+- First successful recharge gets a bonus of 20% capped at ₹200, as a separate credit transaction labelled "First recharge bonus". `pay.confirm` response adds `bonus`, `balance`, `txn_id`.
 - Test checkout supports `outcome: 'pending'` → payment stays pending; `pay.status {payment_id}` returns `{ status }` and settles pending payments as success after ~8 s (demo of S27 pending).
 - `wallet.tx {id}` → `{ tx, payment }` detail for a ledger row (invoice view built client-side).
 - Zo Pass: unchanged price; if active, buying again extends by 30 days from current expiry ("Extend").

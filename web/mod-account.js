@@ -27,6 +27,9 @@ Z.routes.predictions = async (arg) => {
   groups.upcoming.sort((a, b) => String(a.window_from).localeCompare(b.window_from));
   groups.active.sort((a, b) => String(a.window_to).localeCompare(b.window_to));
   groups.past.sort((a, b) => String(b.window_to).localeCompare(a.window_to));
+  // #/predictions/p-<id> (from a notification): open the tab holding that prediction and highlight it.
+  const focusId = /^p-/.test(arg || '') ? String(arg).slice(2) : null;
+  if (!tab && focusId) { const fp = list.find(x => x.id === focusId); if (fp) tab = phase(fp); }
   if (!tab) tab = groups.active.length ? 'active' : groups.upcoming.length ? 'upcoming' : groups.past.length ? 'past' : 'upcoming';
   const card = p => `<div class="card col zp-card" data-id="${esc(p.id)}">
       <div class="row"><span class="tag m">${esc(p.area || 'General')}</span><span class="small grow" style="text-align:right">${esc(fmtD(p.window_from))} – ${esc(fmtD(p.window_to))}</span></div>
@@ -54,10 +57,11 @@ Z.routes.predictions = async (arg) => {
     catch (e) { p.outcome = prev; draw(); toast(errText(e)); }
   };
   draw();
+  if (focusId) { const el = [...v.querySelectorAll('.zp-card')].find(x => x.dataset.id === focusId); if (el) { el.classList.add('zp-focus'); try { el.scrollIntoView({ block: 'center' }); } catch {} } }
 };
 
 // ---------- S21 Notifications ----------
-const NICON = { welcome: '🙏', payment: '₹', payment_success: '₹', payment_failure: '!', pass: 'Z', prediction: '🔮', prediction_window: '⏳', horoscope: '☾', chat: '💬', offer: '★', support: '?' };
+const NICON = { welcome: '🙏', payment: '₹', payment_success: '₹', payment_failure: '!', pass: 'Z', prediction: '🔮', prediction_window: '⏳', window: '⏳', horoscope: '☾', chat: '💬', offer: '★', support: '?' };
 Z.routes.notifications = async () => {
   const v = setView(`${topbar('Notifications', true, '<button class="btn3" id="all" hidden>Mark all read</button>')}<div class="scroll" id="nb"><div class="boot" style="padding:40px"><div class="spin"></div></div></div>`);
   let items = [];

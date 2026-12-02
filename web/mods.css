@@ -206,6 +206,7 @@
 
 /* ---- account ---- */
 .zp-card .seg .chip{flex:1}
+.zp-card.zp-focus{outline:2px solid var(--gold,#f5b301);outline-offset:2px}
 .zp-ask{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line2);padding-top:10px}
 .za-n{display:flex;gap:12px;align-items:flex-start;width:100%;padding:12px 4px;border:0;border-bottom:1px solid var(--line2);background:none;text-align:left;cursor:pointer;color:var(--mut)}
 .za-n:last-child{border-bottom:0}

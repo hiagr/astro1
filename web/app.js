@@ -131,6 +131,32 @@ const topbar = (title, back = true, right = '') => `<header class="top">${back ?
 const walletPill = () => `<a class="wpill" href="#/wallet" aria-label="Wallet">${ICON.wallet.replace('<svg', '<svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"')}<b data-bal>${rupee(S.wallet?.balance)}</b></a>`;
 document.addEventListener('click', e => { if (e.target.closest('[data-back]')) { history.length > 1 ? history.back() : go('#/home'); } });
 
+// ---------- Android hardware back (Capacitor @capacitor/app; no-op in a plain browser) ----------
+// Sheet open -> close it (as a scrim tap, so its onClose runs). Tab root other than Home -> Home.
+// Any other screen -> previous screen. Home (or login) -> leave the app.
+const TAB_ROOTS = ['chats', 'kundli', 'tarot', 'profile'];
+function onHardwareBack() {
+  const scrim = document.querySelector('#sheetRoot .scrim');
+  if (scrim) { scrim.click(); return 'sheet'; }
+  if (document.querySelector('#sheetRoot .sheet')) { closeSheet(); return 'sheet'; }
+  const name = ((location.hash || '#/home').match(/^#\/([^/?]*)/) || [, 'home'])[1] || 'home';
+  if (name === 'home' || name === 'login') {
+    const App = window.Capacitor?.Plugins?.App;
+    if (App) { (App.minimizeApp ? App.minimizeApp() : App.exitApp()).catch?.(() => App.exitApp && App.exitApp()); }
+    return 'exit';
+  }
+  if (TAB_ROOTS.includes(name)) { go('#/home'); return 'home'; }
+  if (history.length > 1) history.back(); else go('#/home');
+  return 'back';
+}
+(function wireBack() {
+  try {
+    const cap = window.Capacitor, App = cap?.Plugins?.App;
+    if (!App || !App.addListener || (cap.isNativePlatform && !cap.isNativePlatform())) return;
+    App.addListener('backButton', () => { try { onHardwareBack(); } catch (e) { console.error(e); } });
+  } catch (e) { console.error('back button', e); }
+})();
+
 // ---------- sheets ----------
 function openSheet(html, onClose) {
   const root = $('#sheetRoot');
@@ -299,7 +325,7 @@ routes.astro = async (id) => {
     try { const r = await api('chat.start', { astrologer_id: id }); S.live = r.state; await refreshWallet(); go('#/chat/' + id + (q ? '?q=' + encodeURIComponent(q) : '')); }
     catch (e) {
       b.disabled = false; b.textContent = label;
-      if (e.code === 'need_recharge') Z.rechargeSheet({ need: a.rate, reason: `You need at least ${rupee(a.rate)} to chat with ${a.first_name}.`, after: () => routes.astro(id) });
+      if (e.code === 'need_recharge') Z.rechargeSheet({ need: a.rate, rate: a.rate, reason: `You need at least ${rupee(a.rate)} to chat with ${a.first_name}.`, after: () => routes.astro(id) });
       else toast(errText(e));
     }
   };
@@ -406,8 +432,8 @@ routes.chat = async (arg) => {
       ${can ? `<button class="btn" id="cont">${pass ? 'Continue with Zo Pass' : `Continue · ${rupee(st.rate)}/min`}</button>` : `<button class="btn" id="rch">Recharge wallet</button>`}
       ${!passOn() ? `<button class="btn2" id="pass">Get Zo Pass · ₹199 / 30 days</button>` : ''}
       <button class="link" id="end" style="align-self:center">End chat</button>`);
-    const cont = $('#cont', sh); if (cont) cont.onclick = async () => { cont.disabled = true; try { const r = await api('chat.continue', { session_id: st.session_id }); closeSheet(); await setState(r.state); } catch (e) { cont.disabled = false; if (e.code === 'need_recharge') { closeSheet(); Z.rechargeSheet({ need: st.rate, after: lockSheet }); } else toast(errText(e)); } };
-    const rch = $('#rch', sh); if (rch) rch.onclick = () => { closeSheet(); Z.rechargeSheet({ need: st.rate, after: lockSheet }); };
+    const cont = $('#cont', sh); if (cont) cont.onclick = async () => { cont.disabled = true; try { const r = await api('chat.continue', { session_id: st.session_id }); closeSheet(); await setState(r.state); } catch (e) { cont.disabled = false; if (e.code === 'need_recharge') { closeSheet(); Z.rechargeSheet({ need: st.rate, rate: st.rate, after: lockSheet }); } else toast(errText(e)); } };
+    const rch = $('#rch', sh); if (rch) rch.onclick = () => { closeSheet(); Z.rechargeSheet({ need: st.rate, rate: st.rate, after: lockSheet }); };
     const ps = $('#pass', sh); if (ps) ps.onclick = () => { closeSheet(); Z.payFlow('pass', 199, lockSheet); };
     $('#end', sh).onclick = async () => { closeSheet(); const r = await api('chat.end', { session_id: st.session_id }); await setState(r.state); };
   }
@@ -433,12 +459,15 @@ routes.chat = async (arg) => {
 };
 
 // ---------- payments ----------
-function rechargeSheet({ need = 0, reason = '', after } = {}) {
+const minRate = () => Math.min(...S.astros.map(a => Number(a.rate)).filter(n => n > 0), Infinity) === Infinity ? 20 : Math.min(...S.astros.map(a => Number(a.rate)).filter(n => n > 0));
+function rechargeSheet({ need = 0, reason = '', after, rate = 0 } = {}) {
+  const r0 = rate > 0 ? rate : minRate();
   const packs = S.meta.pricing?.packs || [50, 100, 200, 500, 1000];
-  let amt = packs.find(p => p >= Math.max(need, 100)) || packs[1];
+  const short = need > 0 ? Math.max(1, need - (Number(S.wallet?.balance) || 0)) : 100;
+  let amt = packs.find(p => p >= short) || packs[packs.length - 1];
   const sh = openSheet(`<p class="h2">Add money to wallet</p>${reason ? `<p class="mut">${esc(reason)}</p>` : ''}
-    <p class="small">Balance <b data-bal>${rupee(S.wallet.balance)}</b> · Chat ${rupee(20)}/min</p>
-    <div class="packs">${packs.map(p => `<button class="pack${p === amt ? ' on' : ''}" data-p="${p}">${rupee(p)}<small>${Math.floor(p / 20)} min chat</small></button>`).join('')}</div>
+    <p class="small">Balance <b data-bal>${rupee(S.wallet.balance)}</b> · Chat ${rate > 0 ? '' : 'from '}${rupee(r0)}/min</p>
+    <div class="packs">${packs.map(p => `<button class="pack${p === amt ? ' on' : ''}" data-p="${p}">${rupee(p)}<small>${rate > 0 ? '' : 'up to '}${Math.floor(p / r0)} min chat</small></button>`).join('')}</div>
     <button class="btn" id="pay">Add ${rupee(amt)}</button>
     <p class="small" style="text-align:center">Test mode. No real money moves.</p>`);
   sh.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { amt = +b.dataset.p; sh.querySelectorAll('[data-p]').forEach(x => x.classList.toggle('on', x === b)); $('#pay', sh).textContent = 'Add ' + rupee(amt); });
@@ -497,7 +526,7 @@ routes.wallet = async (arg) => {
   await refreshWallet();
   const w = S.wallet;
   const v = setView(`${topbar('Wallet')}<div class="scroll">
-    <div class="card col"><p class="small">Wallet balance</p><p class="bal" data-bal>${rupee(w.balance)}</p><p class="small">${Math.floor(w.balance / 20)} min of chat at ₹20/min</p><button class="btn" id="add">Add money</button></div>
+    <div class="card col"><p class="small">Wallet balance</p><p class="bal" data-bal>${rupee(w.balance)}</p><p class="small">Chat from ${rupee(minRate())}/min</p><button class="btn" id="add">Add money</button></div>
     ${passOn() ? `<div class="zp"><div class="grow"><p class="t">ZO PASS ACTIVE</p><p class="small" style="color:#FFE7BF">${w.pass_minutes} chat min · ${w.pass_tarot} Tarot · till ${fmtD(w.pass_until)}. Auto-renew off.</p></div></div>`
       : `<div class="zp" id="pass"><div class="grow"><p class="t">ZO PASS</p><p class="small" style="color:#FFE7BF">30 chat minutes · 3 Tarot readings · full Kundli · 30 days</p><p class="small" style="color:#FFE7BF;margin-top:4px">One-time payment. No auto-renew, no hidden debits.</p></div><div style="text-align:right"><p class="p">₹199</p><span class="btn3" style="margin-top:6px">Buy</span></div></div>`}
     <p class="sec">Transactions</p><div class="card" id="tx"><p class="small">Loading…</p></div></div>`);
@@ -609,6 +638,6 @@ sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { S.profile = null;
 // and can add ERR messages. First render waits until every module script has loaded.
 window.ZO = { CFG, sb, FN, S, routes, ERR, RASHI, RASHI_EN, GLYPH, INTERESTS, CITIES, ICON,
   $, esc, rupee, mmss, fmtD, fmtT, isLive, fmtDT, avatar, toast, clearTimers, every, api, errText, loadMe, loadAstros, refreshWallet, passOn,
-  go, render, renderFatal, skipBirth, birthSkipped, needBirth, setView, topbar, walletPill, openSheet, closeSheet, ask, suggestedAstro, pricingLine, rechargeSheet, payFlow, chartSVG, loadScript };
+  go, render, renderFatal, skipBirth, birthSkipped, needBirth, setView, topbar, walletPill, openSheet, closeSheet, ask, suggestedAstro, pricingLine, rechargeSheet, payFlow, chartSVG, loadScript, onHardwareBack };
 if (document.readyState === 'complete') render(); else window.addEventListener('load', render, { once: true });
 })();

@@ -80,7 +80,7 @@ function chatMode(a) {
   const rate = rateOf(a), bal = Number(S.wallet?.balance) || 0;
   if (trialOpen()) return 'trial';
   if (passMins()) return 'pass';
-  if (bal >= Math.max(20, rate)) return 'paid';
+  if (bal >= rate) return 'paid';
   return 'low';
 }
 async function startSheet(id, opts = {}) {
@@ -101,7 +101,7 @@ async function startSheet(id, opts = {}) {
     trial: `Free for ${trialLabel()}. After that you choose whether to continue at ${rupee(rate)}/min. Nothing is charged automatically.`,
     pass: `Uses 1 Zo Pass minute per minute of chat. End anytime.`,
     paid: `Billed per minute from your wallet. End anytime.`,
-    low: `You need at least ${rupee(Math.max(20, rate))} to start a paid chat.`,
+    low: `You need at least ${rupee(rate)} to start a paid chat.`,
   }[mode];
   const sh = openSheet(`<div class="row">${av(a, 'sm')}<div class="grow"><p class="h2">${esc(a.name)}</p><p class="small">${esc(a.spec)} · <span class="ai-tag">AI astrologer</span></p></div></div>
     <div class="card dkv"><div class="kv"><span>Price</span><span>${price}</span></div>
@@ -122,7 +122,7 @@ async function startSheet(id, opts = {}) {
   };
   $('#dgo', sh).onclick = async () => {
     const q = own ? ownq.value.trim().slice(0, MAXLEN) : picked;
-    if (mode === 'low') { closeSheet(); return Z.rechargeSheet({ need: Math.max(20, rate), reason: `Add money to chat with ${a.first_name} at ${rupee(rate)}/min.`, after: () => { refreshWallet().finally(() => startSheet(id, { question: q || undefined })); } }); }
+    if (mode === 'low') { closeSheet(); return Z.rechargeSheet({ need: rate, rate, reason: `Add money to chat with ${a.first_name} at ${rupee(rate)}/min.`, after: () => { refreshWallet().finally(() => startSheet(id, { question: q || undefined })); } }); }
     const b = $('#dgo', sh); b.disabled = true; b.textContent = 'Connecting…';
     try {
       const r = await api('chat.start', { astrologer_id: id });
@@ -132,29 +132,55 @@ async function startSheet(id, opts = {}) {
     } catch (e) {
       b.disabled = false; b.textContent = cta;
       if (e.code === 'astrologer_busy') { S.busy = uniq([...(S.busy || []), id]); busySheet(a, e.data?.alternatives, { question: q || undefined }); }
-      else if (e.code === 'need_recharge') { closeSheet(); Z.rechargeSheet({ need: Math.max(20, rate), reason: `You need at least ${rupee(Math.max(20, rate))} to chat with ${a.first_name}.`, after: () => startSheet(id, { question: q || undefined }) }); }
+      else if (e.code === 'need_recharge') { closeSheet(); Z.rechargeSheet({ need: rate, rate, reason: `You need at least ${rupee(rate)} to chat with ${a.first_name}.`, after: () => startSheet(id, { question: q || undefined }) }); }
       else toast(errText(e));
     }
   };
 }
 
 // ---------- S34 astrologer busy ----------
+// Same ranking as the server's busyAlternatives (index.ts): shared areas x2, same specialty family +5,
+// tarot vs chart reading -3, then the catalogue sort order. Used when the sheet opens without a 409 list.
+const ASTRO_FAMILY = { jyotish: 'vedic', vishnu: 'vedic', aarohi: 'heart', neha: 'heart', komal: 'work', meera: 'work', rhea: 'tarot' };
+const famOf = a => ASTRO_FAMILY[a.id] || (/tarot/i.test(`${a.spec} ${a.short}`) ? 'tarot' : /vedic|kundli|dosh/i.test(`${a.spec} ${a.short}`) ? 'vedic' : a.id);
+function rankAlternatives(t, list = S.astros) {
+  const tAreas = new Set(t?.areas || []), tf = t ? famOf(t) : '';
+  return (list || []).filter(a => a && a.id !== t?.id && a.active !== false && !isBusy(a))
+    .map(a => {
+      const f = famOf(a);
+      let score = (a.areas || []).filter(x => tAreas.has(x)).length * 2 + (f === tf ? 5 : 0);
+      if ((f === 'tarot') !== (tf === 'tarot')) score -= 3;
+      return { a, score, sort: Number(a.sort) || 0 };
+    })
+    .sort((x, y) => y.score - x.score || x.sort - y.sort).slice(0, 3).map(x => x.a);
+}
+// "Notify me when free": remembered per astrologer. The server's pending requests (me.notify_waiting) win when present;
+// a local mark made after the last `me` load is kept until the next one confirms it.
+const NOTIFY_KEY = 'zo_notify_busy';
+function isNotifyOn(id) {
+  const loc = lsGet(NOTIFY_KEY, {}) || {}, ts = Number(loc[id]) || 0;
+  const srv = Array.isArray(S.me?.notify_waiting) ? S.me.notify_waiting : null;
+  if (srv && srv.includes(id)) return true;
+  if (!ts) return false;
+  if (!srv || ts > (S.meAt || 0)) return true;
+  delete loc[id]; lsSet(NOTIFY_KEY, loc); // the server already notified (or dropped) this request
+  return false;
+}
+function setNotifyOn(id) { const loc = lsGet(NOTIFY_KEY, {}) || {}; loc[id] = Date.now(); lsSet(NOTIFY_KEY, loc); }
 function busySheet(a, altIds, opts = {}) {
   let alts = (Array.isArray(altIds) ? altIds : []).map(x => S.astroMap[x]).filter(x => x && !isBusy(x) && x.id !== a.id);
-  if (!alts.length) {
-    const areas = a.areas || [];
-    alts = S.astros.filter(x => x.id !== a.id && !isBusy(x)).sort((x, y) => (y.areas || []).filter(t => areas.includes(t)).length - (x.areas || []).filter(t => areas.includes(t)).length);
-  }
+  if (!alts.length) alts = rankAlternatives(a);
   alts = alts.slice(0, 3);
   const sh = openSheet(`<div class="col" style="align-items:center;text-align:center">${av(a, 'lg')}<p class="h2">${esc(a.first_name)} abhi busy hain</p>
       <p class="mut">${esc(a.first_name)} is in another chat right now. We can tell you when ${MALE.has(a.id) ? 'he is' : 'she is'} free.</p></div>
-    <button class="btn2" id="dnot">Notify me when free</button>
+    ${isNotifyOn(a.id) ? `<button class="btn2" id="dnot" disabled data-on="1">We'll notify you</button>` : `<button class="btn2" id="dnot">Notify me when free</button>`}
     ${alts.length ? `<p class="sec">Available now</p><div class="col">${alts.map(x => `<div class="astro dalt">${av(x, 'sm')}<div class="grow"><p class="nm">${esc(x.name)}</p><p class="small">${esc(x.spec)} · ${trialOpen() ? 'First chat free' : rupee(rateOf(x)) + '/min'}</p></div><button class="btn3" data-alt="${esc(x.id)}">Chat</button></div>`).join('')}</div>` : ''}
     <button class="link" data-close style="align-self:center">Close</button>`);
   $('[data-close]', sh).onclick = closeSheet;
   $('#dnot', sh).onclick = async (e) => {
     const b = e.currentTarget; b.disabled = true;
-    try { await api('notify.busy', { astrologer_id: a.id }); b.textContent = 'We will notify you'; toast(`We'll let you know when ${a.first_name} is free`); }
+    if (b.dataset.on) return;
+    try { await api('notify.busy', { astrologer_id: a.id }); setNotifyOn(a.id); b.dataset.on = '1'; b.textContent = "We'll notify you"; toast(`We'll let you know when ${a.first_name} is free`); }
     catch (er) { b.disabled = false; toast(errText(er)); }
   };
   sh.querySelectorAll('[data-alt]').forEach(b => b.onclick = () => { closeSheet(); startSheet(b.dataset.alt, opts); });
@@ -544,7 +570,7 @@ R.chat = async (arg) => {
     endChat();
   };
   $('#bill').onclick = e => { if (e.target.closest('[data-lock]') && st && !ending && !summaryShown && (st.status === 'awaiting_consent' || st.status === 'locked')) lockSheet(); };
-  $('#dlowAdd').onclick = () => Z.rechargeSheet({ need: Number(st.rate) || rateOf(a), reason: 'Add money so your chat is not paused.', after: () => { refreshWallet().catch(() => {}); tick(); } });
+  $('#dlowAdd').onclick = () => Z.rechargeSheet({ need: Number(st.rate) || rateOf(a), rate: Number(st.rate) || rateOf(a), reason: 'Add money so your chat is not paused.', after: () => { refreshWallet().catch(() => {}); tick(); } });
 
   function lockSheet() {
     const w = S.wallet || {}, trialOver = st.status === 'awaiting_consent', pass = passMins() > 0, rate = Number(st.rate) || rateOf(a), can = pass || Number(w.balance) >= rate;
@@ -555,8 +581,8 @@ R.chat = async (arg) => {
       ${can ? `<button class="btn" id="cont">${pass ? 'Continue with Zo Pass' : `Continue · ${rupee(rate)}/min`}</button>` : `<button class="btn" id="rch">Add money</button>`}
       ${!passOn() ? `<button class="btn2" id="pass">Get Zo Pass · ${rupee(passPrice)} / 30 days</button>` : ''}
       <button class="link" id="end" style="align-self:center">End chat</button>`);
-    const cont = $('#cont', sh); if (cont) cont.onclick = async () => { cont.disabled = true; try { const r = await api('chat.continue', { session_id: st.session_id }); closeSheet(); await setState(r.state); } catch (e) { cont.disabled = false; if (e.code === 'need_recharge') { closeSheet(); Z.rechargeSheet({ need: rate, after: lockSheet }); } else toast(errText(e)); } };
-    const rch = $('#rch', sh); if (rch) rch.onclick = () => { closeSheet(); Z.rechargeSheet({ need: rate, after: lockSheet }); };
+    const cont = $('#cont', sh); if (cont) cont.onclick = async () => { cont.disabled = true; try { const r = await api('chat.continue', { session_id: st.session_id }); closeSheet(); await setState(r.state); } catch (e) { cont.disabled = false; if (e.code === 'need_recharge') { closeSheet(); Z.rechargeSheet({ need: rate, rate, after: lockSheet }); } else toast(errText(e)); } };
+    const rch = $('#rch', sh); if (rch) rch.onclick = () => { closeSheet(); Z.rechargeSheet({ need: rate, rate, after: lockSheet }); };
     const ps = $('#pass', sh); if (ps) ps.onclick = () => { closeSheet(); Z.payFlow('pass', passPrice, lockSheet); };
     $('#end', sh).onclick = () => { closeSheet(); endChat(); };
   }
@@ -616,5 +642,5 @@ R.chat = async (arg) => {
 };
 
 // Shared with other modules (e.g. onboarding S08 CTA can open the start sheet).
-Object.assign(Z, { startChatSheet: startSheet, busySheet, reportSheet, quickQuestions, isBusy, recommendedAstro });
+Object.assign(Z, { startChatSheet: startSheet, busySheet, rankAlternatives, isNotifyOn, reportSheet, quickQuestions, isBusy, recommendedAstro });
 })();
