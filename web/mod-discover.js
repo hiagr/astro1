@@ -275,7 +275,6 @@ const PENCIL = svg('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/>');
 const CLOCK = svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>');
 const CHEV = svg('<path d="M6 9l6 6 6-6"/>');
 const VERIFIED = '<svg viewBox="0 0 24 24" class="h2c-ver" aria-label="Verified"><path fill="#F5B53F" d="M12 1.8l2.4 1.8 3-.2 1 2.8 2.6 1.6-.7 2.9 1.2 2.7-2.2 2 .1 3-2.9.7-1.6 2.6-2.9-.9L12 22.2l-2.4-1.8-2.9.9-1.6-2.6-2.9-.7.1-3-2.2-2 1.2-2.7-.7-2.9 2.6-1.6 1-2.8 3 .2z"/><path d="M7.8 12.3l2.8 2.8 5.6-5.8" fill="none" stroke="#3A1468" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const fmtDob = d => { const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : ''; };
 // Lucky colour names (Hinglish or English) to a swatch; anything else falls back to a CSS colour name, then gold.
 const COLORS = { hara: '#2FBF5B', harā: '#2FBF5B', lal: '#E53935', peela: '#F7D23A', pila: '#F7D23A', neela: '#3D7BFF', nila: '#3D7BFF', safed: '#FFFFFF', kala: '#222', kaala: '#222', gulabi: '#FF7AB6', narangi: '#FF8A2A', santri: '#FF8A2A', baingani: '#9B4DFF', jamuni: '#7E3FD0', aasmani: '#7CC8FF', asmani: '#7CC8FF', bhura: '#8B5A2B', sunehra: '#F5B53F', sunahra: '#F5B53F', chandi: '#C9CCD6', maroon: '#7A1F2B', seafoam: '#7EE2C8', taupe: '#8B7D6B', cream: '#F4E6C3' };
 function swatch(name) {
@@ -313,23 +312,25 @@ function zodiacCard(p, moon, h) {
       <a class="h2z-cta" href="#/onboard">Add birth details <span aria-hidden="true">›</span></a></div>
     <div class="h2z-r"><div class="h2z-art">${zodSvg()}</div><button class="h2z-chg" id="dzchg" type="button">Change ${CHEV}</button></div></section>`;
   return `<section class="h2z" id="dzod"><div class="h2z-l">
-      <div class="h2z-top"><p class="h2z-sign">${esc(RASHI_EN[moon].toUpperCase())}</p>${p.dob ? `<span class="h2z-dob">${esc(fmtDob(p.dob))}</span>` : ''}<button class="h2z-edit" id="dzedit" type="button" aria-label="Edit birth details">${PENCIL}</button></div>
+      <div class="h2z-top"><p class="h2z-sign${RASHI[moon].length > 7 ? ' xs' : RASHI[moon].length > 6 ? ' sm' : ''}" aria-label="${esc(`${RASHI[moon]} rashi (${RASHI_EN[moon]})`)}">${esc(RASHI[moon].toUpperCase())}</p><span class="h2z-meta"><span class="h2z-en">${esc(RASHI_EN[moon])}</span>${p.dob ? `<span class="h2z-dob">${esc(fmtD(p.dob))}</span>` : ''}</span><button class="h2z-edit" id="dzedit" type="button" aria-label="Edit birth details">${PENCIL}</button></div>
       <div id="dzluck">${luckHtml(h)}</div>
       <div class="h2z-chips" id="hL"${h ? '' : ' aria-busy="true" aria-label="Loading horoscope"'}>${chipsHtml(h)}</div>
       <a class="h2z-cta" href="#/horoscope/${moon}">Read Your Horoscope <span aria-hidden="true">›</span></a></div>
     <div class="h2z-r"><div class="h2z-art">${zodImg(moon)}</div><button class="h2z-chg" id="dzchg" type="button" aria-haspopup="dialog">Change ${CHEV}</button></div></section>`;
 }
 function signSheet(cur) {
-  const sh = openSheet(`<p class="h2z-sh">SELECT YOUR ZODIAC</p><div class="h2z-grid">${RASHI_EN.map((n, i) => `<button type="button" class="h2z-pick${i === cur ? ' on' : ''}" data-z="${i}"><span class="h2z-pi">${zodImg(i)}${i === cur ? '<i class="h2z-ok" aria-label="Your sign">✓</i>' : ''}</span><b>${esc(n)}</b><small>${esc(RASHI[i])}</small></button>`).join('')}</div>
+  const sh = openSheet(`<p class="h2z-sh">SELECT YOUR ZODIAC</p><div class="h2z-grid">${RASHI_EN.map((n, i) => `<button type="button" class="h2z-pick${i === cur ? ' on' : ''}" data-z="${i}"><span class="h2z-pi">${zodImg(i)}${i === cur ? '<i class="h2z-ok" aria-label="Your sign">✓</i>' : ''}</span><b>${esc(RASHI[i].toUpperCase())}</b><small>${esc(n)}</small></button>`).join('')}</div>
     <p class="small" style="text-align:center">Tap a sign to read its horoscope for today.</p>`);
   sh.classList.add('h2z-sheet');
   sh.querySelectorAll('[data-z]').forEach(b => b.onclick = () => { closeSheet(); go('#/horoscope/' + b.dataset.z); });
 }
 
-// Astrologer cards: ZO Play's illustrated scenes where we have them (web/img/scene/<id>.jpg),
-// otherwise a themed backdrop with the portrait in a glowing gold medallion.
+// Astrologer cards: every card is one full-bleed scene. ZO Play's illustrated scenes where we have them
+// (web/img/scene/<id>.jpg); otherwise a feathered cut-out portrait (web/img/cut/<id>.webp) standing in front of a
+// themed illustrated backdrop (inline SVG: sky, glows, bokeh, silhouettes). Meera only has a soft photo, so she sits
+// smaller inside a lit gold arch with coins and diyas in front, which keeps the softness out of focus.
 const SCENES = { aarohi: { pos: '32% 0' }, vishnu: { pos: '50% 0' }, neha: { pos: '34% 0' } };
-const HD = new Set(['komal', 'rhea', 'jyotish', 'meera']);
+const CUTS = { komal: 'l', rhea: 'c', jyotish: 'c' }, ARCH = new Set(['meera']);
 const themeOf = a => { const f = famOf(a), t = `${a.spec} ${(a.areas || []).join(' ')}`; return f === 'tarot' ? 'tarot' : f === 'vedic' ? 'vedic' : /money|business/i.test(t) ? 'money' : /career|job/i.test(t) ? 'career' : /family/i.test(t) ? 'family' : 'love'; };
 const CAT_IC = {
   love: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" fill="currentColor"/>',
@@ -342,21 +343,74 @@ const CAT_IC = {
 const catIcon = t => `<svg viewBox="0 0 24 24" aria-hidden="true">${CAT_IC[t] || CAT_IC.love}</svg>`;
 const catLabel = a => String(a.spec || (a.areas || [])[0] || 'Astrology').replace(/\s+and\s+/gi, ' & ').replace(/,\s*([^,]+)$/, ' & $1').toUpperCase();
 const expertLine = a => `Verified ${String(a.spec || 'Astro').split(/\s+and\s+|,|\s/)[0]} Expert`;
-// Themed backdrop art (inline SVG, no assets): stars + a gold zodiac wheel + one motif per category.
+// Themed illustrated backdrop (inline SVG, no assets). Returns [back, front]: the front layer sits over the portrait
+// (bokeh, sparkles, coins, diyas) so the person reads as standing inside the scene, not pasted on it.
 function sceneArt(t, seed) {
   let r = hashN(seed); const rnd = () => ((r = Math.imul(r ^ (r >>> 15), 2246822507) >>> 0) % 1000) / 1000;
-  const stars = Array.from({ length: 34 }, () => `<circle cx="${(rnd() * 300).toFixed(0)}" cy="${(rnd() * 360).toFixed(0)}" r="${(0.5 + rnd() * 1.4).toFixed(1)}" opacity="${(0.35 + rnd() * 0.6).toFixed(2)}"/>`).join('');
-  const wheel = (cx, cy, R) => `<g fill="none" stroke="#FFD27A" stroke-opacity=".55"><circle cx="${cx}" cy="${cy}" r="${R}" stroke-width="1.6"/><circle cx="${cx}" cy="${cy}" r="${R * 0.72}"/><circle cx="${cx}" cy="${cy}" r="${R * 0.3}"/>${Array.from({ length: 12 }, (_, i) => { const a = i * Math.PI / 6; return `<path d="M${(cx + R * 0.3 * Math.cos(a)).toFixed(1)} ${(cy + R * 0.3 * Math.sin(a)).toFixed(1)}L${(cx + R * Math.cos(a)).toFixed(1)} ${(cy + R * Math.sin(a)).toFixed(1)}"/>`; }).join('')}</g>
-    <g fill="#FFE2A0" fill-opacity=".8" font-size="${(R * 0.2).toFixed(0)}" text-anchor="middle">${GLYPH.map((g, i) => { const a = (i * 30 + 15) * Math.PI / 180; return `<text x="${(cx + R * 0.86 * Math.cos(a)).toFixed(1)}" y="${(cy + R * 0.86 * Math.sin(a) + R * 0.07).toFixed(1)}">${g}\uFE0E</text>`; }).join('')}</g>`;
-  const motif = {
-    career: `<circle cx="248" cy="70" r="26" fill="#FFC86B" opacity=".9"/><circle cx="248" cy="70" r="44" fill="none" stroke="#FFD27A" stroke-opacity=".4"/><circle cx="212" cy="40" r="7" fill="#C9A0FF"/><path d="M0 300 L40 250 70 270 110 220 150 260 190 205 230 245 270 200 300 230 300 360 0 360z" fill="#1B0A3C" opacity=".55"/>`,
-    money: `${[[236, 64], [262, 92], [214, 98], [250, 128]].map(([x, y]) => `<g><circle cx="${x}" cy="${y}" r="17" fill="#F5B53F" stroke="#FFE7A0" stroke-width="2"/><text x="${x}" y="${y + 6}" font-size="17" font-weight="800" fill="#8A5A00" text-anchor="middle">₹</text></g>`).join('')}`,
-    vedic: `<g fill="none" stroke="#FFD27A" stroke-opacity=".5" stroke-width="1.4"><rect x="20" y="20" width="260" height="260"/><path d="M20 20L280 280M280 20L20 280M150 20L280 150 150 280 20 150z"/></g>`,
-    tarot: `<g transform="translate(236 92)"><rect x="-30" y="-44" width="52" height="80" rx="6" fill="#3A1468" stroke="#FFD27A" stroke-width="2" transform="rotate(-14)"/><rect x="-18" y="-46" width="52" height="80" rx="6" fill="#4B1B86" stroke="#FFD27A" stroke-width="2" transform="rotate(10)"/><path d="M10 -14l5 10 11 2-8 8 2 11-10-5-10 5 2-11-8-8 11-2z" fill="#FFD27A"/></g><path d="M40 60a22 22 0 1 0 18 34 18 18 0 1 1-18-34z" fill="#FFE7BF" opacity=".85"/>`,
-    family: `<g fill="#FFB347" opacity=".75">${[[214, 54], [246, 40], [276, 62], [230, 84], [264, 92]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="16"/>`).join('')}</g><path d="M246 96 C246 140 240 180 236 230" stroke="#6B3A1A" stroke-width="7" fill="none"/>`,
-    love: `<path d="M248 110s-24-15-24-34a13 13 0 0 1 24-8 13 13 0 0 1 24 8c0 19-24 34-24 34z" fill="#FF7AB6" opacity=".85"/>`,
-  }[t] || '';
-  return `<svg class="h2c-art" viewBox="0 0 300 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><g fill="#fff">${stars}</g>${t === 'vedic' ? '' : wheel(232, 210, 74)}${motif}</svg>`;
+  const id = `s${hashN(seed) % 1e6}`, f = n => n.toFixed(1);
+  const stars = (n, y1, o = 1) => Array.from({ length: n }, () => `<circle cx="${f(rnd() * 300)}" cy="${f(rnd() * y1)}" r="${f(0.4 + rnd() * 1.3)}" opacity="${(o * (0.35 + rnd() * 0.65)).toFixed(2)}"/>`).join('');
+  const bokeh = (n, col, x0, x1, y0, y1, r0, r1) => Array.from({ length: n }, () => `<circle cx="${f(x0 + rnd() * (x1 - x0))}" cy="${f(y0 + rnd() * (y1 - y0))}" r="${f(r0 + rnd() * (r1 - r0))}" fill="url(#${id}${col})" opacity="${(0.45 + rnd() * 0.5).toFixed(2)}"/>`).join('');
+  const glow = (k, c) => `<radialGradient id="${id}${k}"><stop offset="0" stop-color="${c}" stop-opacity=".95"/><stop offset=".45" stop-color="${c}" stop-opacity=".45"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient>`;
+  const sparkle = (x, y, s, c = '#FFF4C8') => `<path d="M${x} ${y - s}Q${x} ${y} ${x + s} ${y}Q${x} ${y} ${x} ${y + s}Q${x} ${y} ${x - s} ${y}Q${x} ${y} ${x} ${y - s}z" fill="${c}"/>`;
+  const coin = (x, y, rr, rot = 0) => `<g transform="translate(${f(x)} ${f(y)}) rotate(${rot})"><ellipse rx="${rr}" ry="${f(rr * 0.92)}" fill="url(#${id}coin)" stroke="#FFF0B0" stroke-width="1.4"/><ellipse rx="${f(rr * 0.7)}" ry="${f(rr * 0.64)}" fill="none" stroke="#B57A10" stroke-width="1.2" opacity=".7"/><text y="${f(rr * 0.36)}" font-size="${f(rr * 1.05)}" font-weight="800" fill="#8A5600" text-anchor="middle" font-family="system-ui,sans-serif">₹</text></g>`;
+  const stack = (x, y, n, rr) => Array.from({ length: n }, (_, i) => `<ellipse cx="${x}" cy="${y - i * 5.2}" rx="${rr}" ry="${f(rr * 0.34)}" fill="${i % 2 ? '#E9A62C' : '#F7C24A'}" stroke="#8A5A10" stroke-width=".8"/>`).join('') + `<ellipse cx="${x}" cy="${y - (n - 1) * 5.2}" rx="${rr}" ry="${f(rr * 0.34)}" fill="#FFD866" stroke="#FFF0B0" stroke-width="1"/>`;
+  const diya = (x, y, s) => `<g transform="translate(${x} ${y}) scale(${s})"><circle cy="-22" r="30" fill="url(#${id}flame)"/><path d="M0 -38C6 -28 7 -20 0 -14C-7 -20 -6 -28 0 -38z" fill="#FFE27A"/><path d="M0 -31C3 -25 3 -20 0 -17C-3 -20 -3 -25 0 -31z" fill="#FFF8E0"/><path d="M-26 -12C-18 6 18 6 26 -12C14 -8 -14 -8 -26 -12z" fill="#C4561A"/><path d="M-26 -12C-14 -8 14 -8 26 -12C24 -15 -24 -15 -26 -12z" fill="#F08A3A"/><path d="M-16 -3h32" stroke="#FFC46B" stroke-width="1.4" opacity=".7"/></g>`;
+  const wheel = (cx, cy, R, op = 0.5) => `<g fill="none" stroke="#FFD27A" stroke-opacity="${op}"><circle cx="${cx}" cy="${cy}" r="${R}" stroke-width="1.6"/><circle cx="${cx}" cy="${cy}" r="${R * 0.74}"/><circle cx="${cx}" cy="${cy}" r="${R * 0.32}"/>${Array.from({ length: 12 }, (_, i) => { const a = i * Math.PI / 6; return `<path d="M${f(cx + R * 0.32 * Math.cos(a))} ${f(cy + R * 0.32 * Math.sin(a))}L${f(cx + R * Math.cos(a))} ${f(cy + R * Math.sin(a))}"/>`; }).join('')}</g>
+    <g fill="#FFE2A0" fill-opacity="${op + 0.2}" font-size="${f(R * 0.19)}" text-anchor="middle" font-family="system-ui,sans-serif">${GLYPH.map((g, i) => { const a = (i * 30 + 15) * Math.PI / 180; return `<text x="${f(cx + R * 0.87 * Math.cos(a))}" y="${f(cy + R * 0.87 * Math.sin(a) + R * 0.07)}">${g}︎</text>`; }).join('')}</g>`;
+  const defs = `<defs>${glow('w', '#FFD9A0')}${glow('g', '#FFC24D')}${glow('p', '#E68BFF')}${glow('b', '#9FD0FF')}${glow('o', '#FF9A4D')}${glow('flame', '#FFB23D')}
+    <radialGradient id="${id}coin" cx=".38" cy=".32"><stop offset="0" stop-color="#FFF4B8"/><stop offset=".5" stop-color="#F8C440"/><stop offset="1" stop-color="#C8860E"/></radialGradient></defs>`;
+  let back = '', front = '';
+  if (t === 'career') {
+    const win = (x, y, w, h) => { let s = ''; for (let yy = y + 6; yy < 330; yy += 9) for (let xx = x + 4; xx < x + w - 4; xx += 7) if (rnd() > 0.45) s += `<rect x="${xx}" y="${yy}" width="3" height="4" fill="#FFD27A" opacity="${(0.4 + rnd() * 0.6).toFixed(2)}"/>`; return s; };
+    const far = [[0, 214, 26], [24, 196, 22], [44, 224, 30], [72, 188, 18], [88, 206, 26], [196, 202, 24], [218, 180, 20], [236, 210, 28], [262, 192, 22], [282, 216, 20]];
+    const near = [[-4, 240, 40], [34, 222, 30], [62, 252, 34], [210, 232, 30], [238, 214, 26], [262, 246, 42]];
+    back = `<linearGradient id="${id}sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2A0C58"/><stop offset=".3" stop-color="#7A2A92"/><stop offset=".55" stop-color="#E25C5A"/><stop offset=".72" stop-color="#FFAE4A"/><stop offset="1" stop-color="#FFC870"/></linearGradient>
+      <rect width="300" height="360" fill="url(#${id}sky)"/><g fill="#fff">${stars(18, 90, 0.8)}</g>
+      <circle cx="232" cy="196" r="120" fill="url(#${id}g)" opacity=".85"/><circle cx="232" cy="196" r="38" fill="#FFF0C0"/><circle cx="232" cy="196" r="31" fill="#FFE08A"/>
+      <g fill="#FFC3A0" opacity=".35"><ellipse cx="70" cy="150" rx="70" ry="9"/><ellipse cx="250" cy="138" rx="60" ry="7"/><ellipse cx="190" cy="168" rx="48" ry="5"/></g>
+      <g fill="none" stroke="#3A1450" stroke-width="1.6" stroke-linecap="round" opacity=".7"><path d="M196 92q5-5 10 0q5-5 10 0"/><path d="M226 74q4-4 8 0q4-4 8 0"/><path d="M60 104q4-4 8 0q4-4 8 0"/></g>
+      <g fill="#8A3A86" opacity=".75">${far.map(([x, y, w]) => `<rect x="${x}" y="${y}" width="${w}" height="${360 - y}"/>`).join('')}<path d="M226 180l2-22 2 22z"/></g>
+      <g fill="#3A1250">${near.map(([x, y, w]) => `<rect x="${x}" y="${y}" width="${w}" height="${360 - y}"/>`).join('')}<path d="M248 214l5-18 5 18z"/></g>
+      ${near.map(([x, y, w]) => win(x, y, w)).join('')}
+      ${bokeh(9, 'g', 150, 300, 150, 300, 6, 16)}${bokeh(5, 'w', 0, 120, 160, 300, 5, 12)}`;
+    front = `${bokeh(5, 'g', 210, 300, 40, 220, 3, 9)}${sparkle(272, 58, 7)}${sparkle(30, 70, 5)}${sparkle(286, 132, 4)}`;
+  } else if (t === 'money') {
+    const garland = Array.from({ length: 15 }, (_, i) => { const x = 8 + i * 20.4, y = 18 + Math.sin(i / 14 * Math.PI) * 26; return `<circle cx="${f(x)}" cy="${f(y)}" r="7.5" fill="${i % 2 ? '#FF9F1C' : '#FFC93C'}"/><circle cx="${f(x)}" cy="${f(y)}" r="3.6" fill="${i % 2 ? '#E2700A' : '#F2A20C'}"/>`; }).join('');
+    back = `<radialGradient id="${id}bg" cx=".42" cy=".36" r=".8"><stop offset="0" stop-color="#FFE08A"/><stop offset=".22" stop-color="#F0A030"/><stop offset=".5" stop-color="#9A2E6A"/><stop offset=".8" stop-color="#3A0E52"/><stop offset="1" stop-color="#1C0634"/></radialGradient>
+      <rect width="300" height="360" fill="url(#${id}bg)"/><g fill="#FFF3C8">${stars(20, 360, 0.7)}</g>
+      ${wheel(128, 138, 112, 0.28)}
+      <g stroke="#7A3A00" stroke-width="1.2" fill="none" opacity=".8"><path d="M0 14Q150 70 300 14"/></g><g>${garland}</g>
+      ${bokeh(12, 'g', 0, 300, 60, 330, 5, 16)}
+      ${coin(254, 86, 15, -12)}${coin(274, 128, 12, 14)}${coin(232, 134, 11, 6)}${coin(36, 96, 11, 10)}${coin(18, 140, 8, -8)}`;
+    front = `${stack(238, 262, 7, 22)}${stack(276, 268, 4, 18)}${coin(258, 214, 15, 8)}${diya(36, 206, 0.72)}${diya(272, 182, 0.6)}
+      ${bokeh(5, 'g', 160, 300, 160, 270, 3, 8)}${sparkle(214, 62, 7)}${sparkle(62, 52, 5)}${sparkle(286, 176, 5)}`;
+  } else if (t === 'tarot') {
+    const card = (x, y, rot, sym, fill) => `<g transform="translate(${x} ${y}) rotate(${rot})"><rect x="-27" y="-42" width="54" height="84" rx="6" fill="${fill}" stroke="#FFD27A" stroke-width="2.2"/><rect x="-21" y="-36" width="42" height="72" rx="4" fill="none" stroke="#FFD27A" stroke-opacity=".6"/>${sym}</g>`;
+    back = `<radialGradient id="${id}bg" cx=".55" cy=".35" r=".85"><stop offset="0" stop-color="#C46BFF"/><stop offset=".35" stop-color="#6A20B8"/><stop offset=".7" stop-color="#2E0C66"/><stop offset="1" stop-color="#140434"/></radialGradient>
+      <rect width="300" height="360" fill="url(#${id}bg)"/><g fill="#fff">${stars(46, 360)}</g>
+      <g stroke="#E8D2FF" stroke-opacity=".45" stroke-width=".8" fill="none"><path d="M20 120L48 96 78 108 96 78M236 260L262 236 290 248"/></g><g fill="#fff"><circle cx="20" cy="120" r="1.8"/><circle cx="48" cy="96" r="1.8"/><circle cx="78" cy="108" r="1.8"/><circle cx="96" cy="78" r="2"/></g>
+      <circle cx="248" cy="70" r="80" fill="url(#${id}p)" opacity=".8"/><path d="M262 34a40 40 0 1 0 22 70 32 32 0 1 1-22-70z" fill="#FFF0D0"/><path d="M262 34a40 40 0 1 0 22 70 32 32 0 1 1-22-70z" fill="none" stroke="#FFD27A" stroke-opacity=".6" stroke-width="1.5"/>
+      <g fill="#C78BFF" opacity=".35"><ellipse cx="60" cy="300" rx="110" ry="30"/><ellipse cx="250" cy="320" rx="100" ry="26"/></g>
+      ${card(238, 196, -16, `<circle cy="-4" r="11" fill="#FFD27A"/><g stroke="#FFD27A" stroke-width="2">${Array.from({ length: 8 }, (_, i) => { const a = i * Math.PI / 4; return `<path d="M${f(15 * Math.cos(a))} ${f(-4 + 15 * Math.sin(a))}L${f(20 * Math.cos(a))} ${f(-4 + 20 * Math.sin(a))}"/>`; }).join('')}</g>`, '#3A1270')}
+      ${card(270, 214, 14, `<path d="M4 -16a13 13 0 1 0 8 22 10 10 0 1 1-8-22z" fill="#FFD27A"/>`, '#4B1A8E')}
+      ${bokeh(10, 'p', 0, 300, 120, 330, 5, 15)}`;
+    front = `${card(30, 250, -10, `<path d="M0 -15l4.4 9 10 1.4-7.2 7 1.7 9.9L0 7.6-8.9 12.3l1.7-9.9-7.2-7 10-1.4z" fill="#FFD27A"/>`, '#4A1690')}
+      ${bokeh(6, 'p', 200, 300, 40, 260, 3, 8)}${sparkle(208, 40, 7)}${sparkle(40, 50, 6)}${sparkle(288, 150, 5)}${sparkle(76, 170, 4)}`;
+  } else if (t === 'vedic') {
+    const temple = (x, base, s, col) => `<g transform="translate(${x} ${base}) scale(${s})" fill="${col}"><path d="M-46 0V-40h92V0z"/><path d="M-34 -40C-30 -80 -14 -112 0 -132C14 -112 30 -80 34 -40z"/><path d="M-60 -40C-58 -56 -50 -66 -42 -70C-36 -62 -34 -52 -34 -40zM60 -40C58 -56 50 -66 42 -70C36 -62 34 -52 34 -40z"/><path d="M0 -132V-150" stroke="${col}" stroke-width="2"/><path d="M0 -150l18 5-18 6z" fill="#E2462A"/><circle cy="-134" r="4"/><path d="M-12 0V-22a12 12 0 0 1 24 0V0z" fill="#FFB347" opacity=".85"/></g>`;
+    back = `<linearGradient id="${id}sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1A0630"/><stop offset=".28" stop-color="#5A1A5A"/><stop offset=".5" stop-color="#C2482E"/><stop offset=".66" stop-color="#F49040"/><stop offset="1" stop-color="#FFC070"/></linearGradient>
+      <rect width="300" height="360" fill="url(#${id}sky)"/><g fill="#fff">${stars(50, 200)}</g>
+      ${wheel(150, 128, 104, 0.32)}
+      <circle cx="150" cy="250" r="150" fill="url(#${id}o)" opacity=".55"/>
+      ${temple(262, 300, 1.25, '#3A0E2A')}${temple(30, 300, 0.95, '#4A1430')}<path d="M0 300h300v60H0z" fill="#2A0820"/>
+      ${bokeh(10, 'o', 0, 300, 180, 320, 5, 14)}`;
+    front = `${diya(24, 318, 0.8)}${diya(276, 318, 0.8)}${bokeh(5, 'g', 0, 300, 40, 220, 3, 7)}${sparkle(40, 56, 6)}${sparkle(262, 46, 7)}${sparkle(286, 120, 4)}`;
+  } else {
+    back = `<g fill="#fff">${stars(40, 360)}</g>${wheel(150, 130, 104, 0.4)}${bokeh(10, 'w', 0, 300, 150, 330, 5, 14)}`;
+    front = `${sparkle(262, 50, 7)}${sparkle(40, 60, 5)}`;
+  }
+  const svg = (cls, body) => `<svg class="${cls}" viewBox="0 0 300 360" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${body}</svg>`;
+  return [svg('h2c-art', defs + back), front ? svg('h2c-fg', defs.replace(/id="s/g, 'id="f').replace(/url\(#s/g, 'url(#f') + front.replace(/url\(#s/g, 'url(#f')) : ''];
 }
 const priceTag = a => { const m = chatMode(a); return m === 'trial' ? '<span class="h2c-tag free">FIRST CHAT<b>FREE</b></span>' : m === 'pass' ? `<span class="h2c-tag pass">ZO PASS<b>${passMins()} min</b></span>` : `<span class="h2c-tag">${esc(rupee(rateOf(a)))}<b>/min</b></span>`; };
 function headline(q) {
@@ -373,8 +427,12 @@ function carouselList() {
 function astroCard(a, i) {
   const t = themeOf(a), sc = SCENES[a.id], q = (a.asks || [])[0] || `${a.first_name} se poochiye`, busy = isBusy(a);
   const photo = sc ? `<img class="h2c-blur" src="img/scene/${esc(a.id)}.jpg" alt="" aria-hidden="true"><img class="h2c-scene" src="img/scene/${esc(a.id)}.jpg" alt="" style="object-position:${sc.pos}"${i ? ' loading="lazy"' : ''}>`
-    : `${sceneArt(t, a.id)}<span class="h2c-med"><img src="img/${HD.has(a.id) ? 'hd/' : ''}${esc(a.id)}.jpg" alt=""${i > 1 ? ' loading="lazy"' : ''}></span>`;
-  return `<button type="button" class="h2c t-${t}${sc ? ' has-scene' : ''}${busy ? ' busy' : ''}" data-ca="${esc(a.id)}" aria-label="${esc(`${a.name}: ${q}${busy ? ' (busy)' : ''}`)}">
+    : (() => { const [bg, fg] = sceneArt(t, a.id), lazy = i > 1 ? ' loading="lazy"' : '';
+      const fig = ARCH.has(a.id) ? `<span class="h2c-arch"><img src="img/hd/${esc(a.id)}.jpg" alt=""${lazy}></span>`
+        : CUTS[a.id] ? `<img class="h2c-cut ${CUTS[a.id]}" src="img/cut/${esc(a.id)}.webp" alt=""${lazy}>`
+        : `<span class="h2c-arch"><img src="img/${esc(a.id)}.jpg" alt=""${lazy}></span>`;
+      return `${bg}<span class="h2c-halo"></span>${fig}${fg}`; })();
+  return `<button type="button" class="h2c t-${t}${sc ? ' has-scene' : ARCH.has(a.id) || !CUTS[a.id] ? ' has-arch' : ' has-cut'}${busy ? ' busy' : ''}" data-ca="${esc(a.id)}" aria-label="${esc(`${a.name}: ${q}${busy ? ' (busy)' : ''}`)}">
     ${photo}<span class="h2c-shade"></span>
     <span class="h2c-cat">${catIcon(t)}${esc(catLabel(a))}</span>
     ${busy ? '<span class="h2c-busy"><b>Busy right now</b><small>Tap for notify me or another astrologer</small></span>' : ''}
@@ -427,9 +485,52 @@ R.home = async () => {
   // Carousel: tap opens the start-chat sheet with the card's question (busy -> the busy sheet, via startSheet).
   const car = $('#dcar', v), dots = $('#dcdots', v);
   car.onclick = e => { const b = e.target.closest('[data-ca]'); if (!b) return; const a = S.astroMap[b.dataset.ca]; if (a) startSheet(a.id, { question: (a.asks || [])[0] || undefined }); };
+  // One card per swipe. Native touch momentum can carry a fast fling past 2-3 cards, so on touch the carousel is
+  // driven here: touch-action pan-y leaves vertical page scrolling to the browser, a horizontal drag follows the
+  // finger, and on release we glide to the neighbour of the card the swipe began on (or back to it for a short drag).
+  // Mouse wheel / trackpad keep native scrolling, held to one card by scroll-snap-stop: always.
+  {
+    const cards = () => car.children, maxX = () => car.scrollWidth - car.clientWidth;
+    const posOf = i => Math.min(cards()[i].offsetLeft - cards()[0].offsetLeft, maxX());
+    const idxNow = () => { let best = 0, d = Infinity; for (let k = 0; k < cards().length; k++) { const dd = Math.abs(posOf(k) - car.scrollLeft); if (dd < d) { d = dd; best = k; } } return best; };
+    const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let t0 = null, want = null, done = 0;
+    const settle = () => { clearTimeout(done); want = null; car.classList.remove('drag'); };
+    const glide = i => {
+      want = i; car.classList.add('drag');
+      if (Math.abs(posOf(i) - car.scrollLeft) < 1) return settle();
+      car.scrollTo({ left: posOf(i), behavior: smooth ? 'smooth' : 'auto' });
+      clearTimeout(done); done = setTimeout(() => { if (want != null) { car.scrollLeft = posOf(want); settle(); } }, 900);
+    };
+    car.addEventListener('scrollend', () => { if (want != null && !t0 && Math.abs(posOf(want) - car.scrollLeft) < 2) settle(); });
+    car.addEventListener('touchstart', e => {
+      if (e.touches.length !== 1) { t0 = null; return; }
+      const p = e.touches[0], from = want != null ? want : idxNow();
+      clearTimeout(done); want = null;
+      t0 = { x: p.clientX, y: p.clientY, sx: car.scrollLeft, i: from, t: performance.now(), mode: null, dx: 0 };
+    }, { passive: true });
+    car.addEventListener('touchmove', e => {
+      const p = e.touches[0]; if (!t0 || !p) return;
+      const dx = p.clientX - t0.x, dy = p.clientY - t0.y;
+      if (!t0.mode && Math.max(Math.abs(dx), Math.abs(dy)) > 6) t0.mode = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+      if (t0.mode !== 'x') return;
+      car.classList.add('drag'); t0.dx = dx;
+      car.scrollLeft = Math.max(0, Math.min(maxX(), t0.sx - dx));
+    }, { passive: true });
+    const end = e => {
+      if (!t0 || (e.touches && e.touches.length)) return;
+      const s = t0; t0 = null; const p = e.changedTouches && e.changedTouches[0];
+      if (p) { const dx = p.clientX - s.x, dy = p.clientY - s.y; if (!s.mode && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) s.mode = 'x'; if (s.mode === 'x') s.dx = dx; }
+      if (s.mode !== 'x') { if (car.classList.contains('drag')) glide(idxNow()); return; }
+      const v = Math.abs(s.dx) / Math.max(1, performance.now() - s.t); // px per ms
+      const step = Math.abs(s.dx) > 40 || (Math.abs(s.dx) > 12 && v > 0.3) ? (s.dx < 0 ? 1 : -1) : 0;
+      glide(Math.max(0, Math.min(cards().length - 1, s.i + step)));
+    };
+    car.addEventListener('touchend', end, { passive: true }); car.addEventListener('touchcancel', end, { passive: true });
+  }
   if (dots) {
     let raf = 0;
-    car.addEventListener('scroll', () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; const first = car.firstElementChild; if (!first) return; const step = first.getBoundingClientRect().width + 12; const i = Math.round(car.scrollLeft / step); dots.querySelectorAll('i').forEach((d, k) => d.classList.toggle('on', k === i)); }); }, { passive: true });
+    car.addEventListener('scroll', () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; const first = car.firstElementChild; if (!first) return; const step = (first.nextElementSibling ? first.nextElementSibling.offsetLeft - first.offsetLeft : 0) || first.getBoundingClientRect().width + 14; const i = Math.round(car.scrollLeft / step); dots.querySelectorAll('i').forEach((d, k) => d.classList.toggle('on', k === i)); }); }, { passive: true });
   }
   // Predicted window: fixed slot below the carousel, painted at once from the last known list, updated in place.
   const pslot = $('#dpslot', v);

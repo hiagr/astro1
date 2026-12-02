@@ -1603,33 +1603,538 @@ H["tarot.list"] = async ({ req }) => {
 };
 
 // ---------- horoscope ----------
-const H_TEXT = [
-  "din santulit rahega aur dheere dheere cheezein aapke paksh mein aayengi.",
-  "naye mauke saamne aayenge, bas unhe pehchanne ki der hai.",
-  "mann thoda bhatak sakta hai, par dopahar ke baad focus wapas aayega.",
-  "puraane kaam poore karne ka achha samay hai, rukawatein hatengi.",
-  "logon se milna-julna faydemand rahega, koi achhi khabar mil sakti hai.",
-  "khud par bharosa rakhiye, aapki mehnat log notice karenge.",
+// Offline generator (used when the AI is off or fails). Every sign has its own ruler, element, nature and
+// sign-specific lines; picks use a seeded PRNG of sign + date + period, so one user's day stays stable while
+// signs, days and periods differ. Tone: warm Hinglish, no fear, no guarantees, no paid remedies.
+// HORO_GEN_START
+type HArea = "love" | "career" | "money" | "health";
+type HSign = {
+  ruler: string; el: "agni" | "prithvi" | "vayu" | "jal"; nature: string;
+  bias: Record<HArea, number>; // -1..+1: which areas this sign leans strong in
+  open: string[]; love: string[]; career: string[]; money: string[]; health: string[];
+};
+// Ruler -> weekday (Sun = 0), numerology number, friendly numbers, colours (names match the web swatch table).
+const H_PLANET: Record<string, { wd: number; num: number; friends: number[]; colors: string[] }> = {
+  Surya: { wd: 0, num: 1, friends: [2, 3, 9], colors: ["Sunehra", "Narangi", "Lal"] },
+  Chandra: { wd: 1, num: 2, friends: [1, 5], colors: ["Safed", "Chandi", "Cream"] },
+  Mangal: { wd: 2, num: 9, friends: [1, 2, 3], colors: ["Lal", "Maroon", "Narangi"] },
+  Budh: { wd: 3, num: 5, friends: [1, 6], colors: ["Hara", "Hara", "Aasmani"] },
+  Guru: { wd: 4, num: 3, friends: [1, 2, 9], colors: ["Peela", "Sunehra", "Narangi"] },
+  Shukra: { wd: 5, num: 6, friends: [5, 8], colors: ["Safed", "Gulabi", "Cream"] },
+  Shani: { wd: 6, num: 8, friends: [5, 6], colors: ["Neela", "Jamuni", "Kala"] },
+};
+const H_EL_COLOR: Record<HSign["el"], string[]> = { agni: ["Narangi", "Lal"], prithvi: ["Hara", "Bhura"], vayu: ["Aasmani", "Neela"], jal: ["Safed", "Chandi"] };
+const H_EL_WORD: Record<HSign["el"], string> = { agni: "agni", prithvi: "prithvi", vayu: "vayu", jal: "jal" };
+const H_WEEKDAY = ["Raviwaar", "Somwaar", "Mangalwaar", "Budhwaar", "Guruwaar", "Shukrawaar", "Shaniwaar"];
+const H_MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+const H_SIGNS: HSign[] = [
+  { // 0 Mesh
+    ruler: "Mangal", el: "agni", nature: "josh aur pehal", bias: { love: 0, career: 1, money: 0, health: 0.5 },
+    open: [
+      "aapka josh aur pehal karne ka andaaz kaam aayega, bas jaldbazi par thodi lagaam rakhiye.",
+      "jo kaam kab se tal rahe the, unhe shuru karne ki himmat aur energy dono milegi.",
+      "aapki seedhi baat logon ko pasand aayegi, aur leadership ke mauke saamne aa sakte hain.",
+      "andar ki aag ko sahi disha mein lagaiye, chhoti jeet bhi aapka mood bana degi.",
+    ],
+    love: [
+      "Partner ke saath koi chhota adventure ya bahar ghoomna rishte mein nayi chamak laa sakta hai.",
+      "Gussa jaldi aaye toh ek pal ruk kar boliye, pyaar mein narmi zyada kaam karegi.",
+      "Single hain toh kisi energetic insaan se mulaqat dil ki dhadkan badha sakti hai.",
+      "Dil ki baat seedhe keh dena aapke liye sabse achha raasta hai.",
+    ],
+    career: [
+      "Naye project mein aage badh kar zimmedari lena aapko alag pehchaan dila sakta hai.",
+      "Competition se ghabraiye nahi, aapki speed aur hausla aapko aage rakhega.",
+      "Boss ke saamne apna idea confidence se rakhiye, sunwai ho sakti hai.",
+      "Team ko saath le kar chaliye, akele daudne se behtar nateeje milenge.",
+    ],
+    money: [
+      "Impulse shopping se bachiye, ek din ruk kar kharidna zyada samajhdari hogi.",
+      "Kamai badhane ka koi naya idea dimaag mein aa sakta hai, use note kar lijiye.",
+      "Jokhim wale invest se pehle thoda research zaroor kijiye.",
+      "Purana udhaar chukane ya wasoolne ki baat aage badh sakti hai.",
+    ],
+    health: [
+      "Daud ya tez walk se apni extra energy ko sahi jagah lagaiye.",
+      "Sir dard ya thakan ho toh paani zyada pijiye aur screen se break lijiye.",
+      "Workout mein josh achha hai, par warm-up chhodiye mat.",
+    ],
+  },
+  { // 1 Vrishabh
+    ruler: "Shukra", el: "prithvi", nature: "dhairya aur sukoon", bias: { love: 0.5, career: 0, money: 1, health: 0 },
+    open: [
+      "aapka dhairya aur sthirta sabse badi taakat banegi, dheere par pakke kadam uthaiye.",
+      "sukoon aur sundar cheezon ki taraf mann khinchega, ghar ko sajaane ka mann ho sakta hai.",
+      "jo cheezein aapne mehnat se banaayi hain, unka fal dikhna shuru ho sakta hai.",
+      "zid ko thoda dheela chhodenge toh naye raaste aasaani se khulenge.",
+    ],
+    love: [
+      "Partner ke saath achha khaana ya shaant shaam rishte mein mithaas ghol degi.",
+      "Pyaar mein bharosa aapki pehchaan hai, woh aur gehra hoga.",
+      "Single hain toh kisi jaane-pehchane insaan ki taraf jhukaav mehsoos ho sakta hai.",
+      "Chhota sa tohfa ya pyaar bhara message dil jeet sakta hai.",
+    ],
+    career: [
+      "Lambi chalne wali yojana par mehnat ka phal milne ke sanket hain.",
+      "Kaam mein quality par dhyan dijiye, wahi aapko alag banayegi.",
+      "Creative ya design se jude kaam mein aapka hunar chamkega.",
+      "Badlav se ghabraiye nahi, naya tareeka seekhna faydemand rahega.",
+    ],
+    money: [
+      "Bachat aur samajhdari se kiye kharch se aapka budget majboot rahega.",
+      "Property ya ghar se judi baat aage badh sakti hai, kaagaz dhyan se padhiye.",
+      "Luxury par kharch ka mann karega, par pehle zaroori cheezein dekhiye.",
+      "Ruka hua paisa ya bonus aane ki sambhavna hai.",
+    ],
+    health: [
+      "Gale ka khayal rakhiye, garam paani aur halka khaana achha rahega.",
+      "Meetha thoda kam, aur khaane ke baad chhoti walk faydemand rahegi.",
+      "Aaram zaroori hai, par zyada der baithe rehne se bachiye.",
+    ],
+  },
+  { // 2 Mithun
+    ruler: "Budh", el: "vayu", nature: "tez dimaag aur baatcheet", bias: { love: 0, career: 0.5, money: 0, health: -0.5 },
+    open: [
+      "aapka tez dimaag aur baaton ka jaadu logon ko aapki taraf kheenchega.",
+      "naye log, nayi jaankari aur ek se zyada kaam saath chalenge, maza aayega.",
+      "kisi baatcheet ya message se koi kaam ki khabar mil sakti hai.",
+      "mann idhar udhar bhaag sakta hai, ek list bana lenge toh sab sambhal jaayega.",
+    ],
+    love: [
+      "Partner ke saath lambi aur mazedaar baatein rishte ko taaza rakhengi.",
+      "Mixed signals dene se bachiye, jo mehsoos karte hain saaf kahiye.",
+      "Single hain toh chat ya social circle se koi dilchasp pehchaan ban sakti hai.",
+      "Halki-phulki masti aur hasi pyaar ki sabse achhi bhasha hai.",
+    ],
+    career: [
+      "Presentation, writing ya sales jaise kaam mein aap chamkenge.",
+      "Networking se koi kaam ka contact mil sakta hai, phone uthate rahiye.",
+      "Ek saath bahut kaam na pakdiye, priority tay karenge toh tareef milegi.",
+      "Naya skill ya course shuru karne ka achha samay hai.",
+    ],
+    money: [
+      "Chhote chhote kharch jod kar dekhiye, bachat ka raasta khud dikhega.",
+      "Side income ya freelance kaam se kuch extra aane ke sanket hain.",
+      "Kisi ki salah par turant paisa na lagaiye, pehle khud samjhiye.",
+      "Online deal ya offer mein terms dhyan se padhiye.",
+    ],
+    health: [
+      "Dimaag ko aaram dijiye, sone se pehle phone door rakhiye.",
+      "Gehri saans aur thodi stretching se bechaini kam hogi.",
+      "Khaana time par kijiye, bhaag-daud mein meal skip na karein.",
+    ],
+  },
+  { // 3 Kark
+    ruler: "Chandra", el: "jal", nature: "bhavna aur parivaar", bias: { love: 1, career: 0, money: 0, health: 0 },
+    open: [
+      "parivaar aur apnon ka saath aapko andar se majboot mehsoos karayega.",
+      "aapki samvedansheelta kisi ki madad karne mein kaam aayegi.",
+      "mann ki baat sunna sahi faisle tak le jaayega.",
+      "ghar se judi koi khushi ya yojana mann ko sukoon de sakti hai.",
+    ],
+    love: [
+      "Partner ke saath ghar par bitaya samay rishte ko aur gehra karega.",
+      "Purani baaton ko dil se lagaane ke bajaye abhi ki khushi par dhyan dijiye.",
+      "Single hain toh kisi caring insaan se judne ka mauka mil sakta hai.",
+      "Maa ya ghar ke bado ka aashirvaad aapke rishton mein mithaas laayega.",
+    ],
+    career: [
+      "Team mein aapka caring swabhaav logon ko jodega aur kaam aasaan karega.",
+      "Ghar se kaam ya property se jude kaam mein achhi pragati ho sakti hai.",
+      "Mood ke hisaab se nahi, plan ke hisaab se kaam kijiye, nateeje behtar honge.",
+      "Kisi senior ka sahyog milne ke sanket hain.",
+    ],
+    money: [
+      "Parivaar ke liye kharch hoga, par woh khushi dene wala rahega.",
+      "Bachat ko surakshit jagah lagaane ka socha ja sakta hai.",
+      "Bhavnaon mein aakar udhaar dene se pehle ek baar sochiye.",
+      "Ghar ke budget ki planning se mahine ka kharch sambhal jaayega.",
+    ],
+    health: [
+      "Paani aur neend dono poore rakhiye, mann bhi halka rahega.",
+      "Pet ka khayal rakhiye, ghar ka saada khaana sabse achha.",
+      "Raat ko chaand ki roshni mein thodi der tehalna mann shaant karega.",
+    ],
+  },
+  { // 4 Simha
+    ruler: "Surya", el: "agni", nature: "aatmavishwas aur shaan", bias: { love: 0.5, career: 1, money: 0, health: 0 },
+    open: [
+      "aapka aatmavishwas aur chamak logon ka dhyan kheenchegi.",
+      "kisi kaam mein aapko aage aakar netritva karne ka mauka mil sakta hai.",
+      "tareef milegi, bas dusron ki mehnat ko bhi credit dena na bhooliye.",
+      "dil bada rakhiye, aapki udaarta kisi ka din bana degi.",
+    ],
+    love: [
+      "Partner ko special mehsoos karayiye, badle mein dher saara pyaar milega.",
+      "Ego ko rishte ke beech na aane dein, ek muskaan sab theek kar degi.",
+      "Single hain toh kisi party ya event mein aap sabki nazar mein rahenge.",
+      "Romantic plan banane ka mann hoga, aur mood bhi saath dega.",
+    ],
+    career: [
+      "Aapki leadership ki tareef ho sakti hai, bade logon ki nazar aap par hai.",
+      "Public speaking ya client meeting mein aapka andaaz kaam aayega.",
+      "Sarkari ya official kaam mein ruki file aage badh sakti hai.",
+      "Akele credit lene ke bajaye team ke saath jeet ka jashn manaiye.",
+    ],
+    money: [
+      "Dikhawe par kharch se bachenge toh bachat achhi rahegi.",
+      "Kisi senior ya pita samaan vyakti se paise se judi achhi salah mil sakti hai.",
+      "Kamai badhane ke liye apne hunar ko dikhaane ka samay hai.",
+      "Bade kharch ko ek hafte ke liye tal dena samajhdari hogi.",
+    ],
+    health: [
+      "Subah ki dhoop mein thodi der baithna energy badhayega.",
+      "Dil aur peeth ka khayal rakhiye, seedhe baith kar kaam kijiye.",
+      "Bhaag-daud ke beech chhota break lena na bhooliye.",
+    ],
+  },
+  { // 5 Kanya
+    ruler: "Budh", el: "prithvi", nature: "baareeki aur seva", bias: { love: -0.5, career: 1, money: 0.5, health: 0.5 },
+    open: [
+      "aapki baareeki par nazar kisi ulajhe kaam ko suljha degi.",
+      "plan bana kar chalenge toh har kaam samay par aur safai se hoga.",
+      "kisi ki madad karne ka mauka milega, aur usse mann ko khushi milegi.",
+      "perfection ki chinta chhodiye, achha kaam bhi kaafi achha hota hai.",
+    ],
+    love: [
+      "Partner ki chhoti chhoti zarooraton ka dhyan rakhna rishta majboot karega.",
+      "Har baat mein kami nikaalne ke bajaye tareef kijiye, mahaul khil uthega.",
+      "Single hain toh kaam ya class mein kisi samajhdar insaan se baat badh sakti hai.",
+      "Pyaar jataane ke liye shabd nahi, aapki care hi kaafi hai.",
+    ],
+    career: [
+      "Report, data ya hisaab-kitaab ke kaam mein aapki mehnat dikhegi.",
+      "Ruke hue kaam ko step by step poora karne ka achha samay hai.",
+      "Boss aapki accuracy ko notice karenge, bas kaam ka bojh had se zyada na lein.",
+      "Health, seva ya teaching se jude kaam mein pragati ke sanket hain.",
+    ],
+    money: [
+      "Budget banane aur purane bills check karne se bachat ka raasta milega.",
+      "Chhote invest ya recurring bachat shuru karna achha rahega.",
+      "Sasta dekh kar kharidne se pehle quality bhi dekhiye.",
+      "Kisi ka ruka hua payment aa sakta hai, ek baar yaad dila dijiye.",
+    ],
+    health: [
+      "Pet aur paachan ka khayal rakhiye, fiber wala khaana lijiye.",
+      "Chinta kam karne ke liye 10 minute ka dhyaan madad karega.",
+      "Routine time par sona aur uthna aapki energy theek rakhega.",
+    ],
+  },
+  { // 6 Tula
+    ruler: "Shukra", el: "vayu", nature: "santulan aur rishte", bias: { love: 1, career: 0, money: 0.5, health: 0 },
+    open: [
+      "aapka santulit nazariya kisi uljhan ko pyaar se suljha dega.",
+      "rishte aur partnership aapke liye khushiyaan laa sakte hain.",
+      "sundar cheezon aur achhe logon ka saath mood ko khush rakhega.",
+      "faisla lene mein der lagti hai, par mann jo kahe us par bharosa kijiye.",
+    ],
+    love: [
+      "Partner ke saath koi pyaari si date rishte mein romance badhayegi.",
+      "Dono taraf ki baat sun kar chalenge toh chhoti nok-jhok door ho jaayegi.",
+      "Single hain toh kisi stylish aur sweet insaan se mulaqat ho sakti hai.",
+      "Shaadi ya rishte ki baat chal rahi hai toh mahaul anukool hai.",
+    ],
+    career: [
+      "Partnership ya team project se achha fayda ho sakta hai.",
+      "Negotiation mein aapki diplomacy kaam aayegi.",
+      "Design, fashion ya client se jude kaam mein tareef milegi.",
+      "Har kisi ko khush karne ke chakkar mein apna kaam peeche na chhodein.",
+    ],
+    money: [
+      "Saajhedari wale kaam se kamai badhne ke sanket hain.",
+      "Sundar cheezon par kharch ka mann karega, budget ka dhyan rakhiye.",
+      "Jeevan saathi ki salah se liya paise ka faisla achha rahega.",
+      "Ruka hua paisa samjhaute se wapas aa sakta hai.",
+    ],
+    health: [
+      "Kamar aur skin ka khayal rakhiye, paani zyada pijiye.",
+      "Halka music aur thodi walk mann ka santulan banaye rakhegi.",
+      "Meetha aur bahar ka khaana thoda kam rakhiye.",
+    ],
+  },
+  { // 7 Vrishchik
+    ruler: "Mangal", el: "jal", nature: "gehraai aur sankalp", bias: { love: 0.5, career: 0.5, money: 0.5, health: -0.5 },
+    open: [
+      "aapka pakka sankalp kisi mushkil kaam ko bhi aasaan bana dega.",
+      "andar ki samajh tez rahegi, logon ke mann ki baat aap jaldi pakad lenge.",
+      "kisi purani baat ko chhod kar aage badhne ka samay hai, mann halka hoga.",
+      "chupchaap mehnat karte rahiye, nateeje khud bolenge.",
+    ],
+    love: [
+      "Partner ke saath gehri aur sachchi baatchit rishte ko naya bharosa degi.",
+      "Shak ki jagah bharosa rakhiye, pyaar aur badhega.",
+      "Single hain toh kisi rahasyamay aur aakarshak insaan se judaav ho sakta hai.",
+      "Jazbaat zyada hon toh unhe pyaar se zaahir kijiye, dabaaiye nahi.",
+    ],
+    career: [
+      "Research, finance ya investigation jaise kaam mein aapka dimaag chamkega.",
+      "Office politics se door reh kar apne kaam par focus kijiye.",
+      "Koi chhupi hui jaankari aapke kaam aa sakti hai.",
+      "Badlav ka daur hai, use mauke ki tarah dekhiye.",
+    ],
+    money: [
+      "Joint account, insurance ya tax ke kaam niptaane ka achha samay hai.",
+      "Lambe samay ke invest par socha ja sakta hai, jaldbazi nahi.",
+      "Kisi ke saath paise ka lena-dena likhit mein rakhiye.",
+      "Achanak koi chhota fayda ho sakta hai.",
+    ],
+    health: [
+      "Mann ke tanaav ko likh kar ya kisi apne se baat karke halka kijiye.",
+      "Paani aur detox wala halka khaana achha rahega.",
+      "Swimming ya stretching se body aur mann dono relax honge.",
+    ],
+  },
+  { // 8 Dhanu
+    ruler: "Guru", el: "agni", nature: "ummeed aur gyaan", bias: { love: 0, career: 0.5, money: 0, health: 0.5 },
+    open: [
+      "aapki ummeed aur khula nazariya aas-paas ke logon ko bhi khush kar dega.",
+      "kuch naya seekhne ya kahin ghoomne ka plan ban sakta hai.",
+      "kisi guru ya bade ki salah aapko sahi raasta dikhayegi.",
+      "aapki imaandaari aur seedhi baat logon ka bharosa jeetegi.",
+    ],
+    love: [
+      "Partner ke saath kisi trip ya nayi jagah ka plan rishte mein josh laayega.",
+      "Azaadi aur pyaar dono ka santulan banaye rakhiye.",
+      "Single hain toh kisi alag culture ya shehar ke insaan se dosti ho sakti hai.",
+      "Hasi-mazaak aur khulapan aapke rishte ki jaan hai.",
+    ],
+    career: [
+      "Higher studies, training ya travel se jude kaam mein pragati ho sakti hai.",
+      "Bade sapne dekhiye, par unhe chhote steps mein todiye.",
+      "Teaching, law ya consulting se jude logon ke liye achha samay hai.",
+      "Kisi mentor ka saath aapke career ko nayi disha de sakta hai.",
+    ],
+    money: [
+      "Travel ya padhai par kharch hoga, par woh aage kaam aayega.",
+      "Kismat saath de sakti hai, par andaaze par bada paisa na lagaiye.",
+      "Daan ya kisi ki madad karne se mann ko santosh milega.",
+      "Kamai ke naye srot ke baare mein socha ja sakta hai.",
+    ],
+    health: [
+      "Bahar khuli hawa mein walk ya cycling energy badhayegi.",
+      "Liver ka khayal rakhiye, tala-bhuna thoda kam kijiye.",
+      "Bhaag-daud zyada ho toh neend poori lena na bhooliye.",
+    ],
+  },
+  { // 9 Makar
+    ruler: "Shani", el: "prithvi", nature: "mehnat aur anushasan", bias: { love: -0.5, career: 1, money: 0.5, health: 0 },
+    open: [
+      "aapki mehnat aur anushasan dheere dheere bada nateeja dikhane lagenge.",
+      "lambi yojana par dhyan dene ka samay hai, abhi ki mehnat aage ka sahara banegi.",
+      "zimmedari badh sakti hai, aur aap use bakhoobi sambhal lenge.",
+      "kaam ke beech khud ke liye bhi thoda samay nikaliye.",
+    ],
+    love: [
+      "Kaam ki bhaag-daud mein partner ko samay dena na bhooliye, unhe achha lagega.",
+      "Pyaar jataane mein sankoch chhodiye, ek chhota sa gesture kaafi hai.",
+      "Single hain toh kisi samajhdar aur mature insaan se baat aage badh sakti hai.",
+      "Parivaar ki raay se rishte ki baat aage badh sakti hai.",
+    ],
+    career: [
+      "Seniors aapki lagan ko notice karenge, promotion ki baat chal sakti hai.",
+      "Pending kaam niptaane ke liye ek fixed schedule banaiye.",
+      "Sarkari ya badi company se juda kaam aage badh sakta hai.",
+      "Dheere chalne se ghabraiye nahi, aapki raftaar pakki hai.",
+    ],
+    money: [
+      "Lambe samay ki bachat ya retirement plan par dhyan dena achha rahega.",
+      "Kharch par control aapko mahine ke aakhir mein sukoon dega.",
+      "Property ya zameen se judi baat mein dhairya rakhiye.",
+      "Mehnat ka paisa dheere par pakka aane ke sanket hain.",
+    ],
+    health: [
+      "Ghutno aur haddiyon ka khayal rakhiye, calcium wala khaana lijiye.",
+      "Kaam ke beech stretching break lena na bhooliye.",
+      "Neend poori kijiye, thakan kam hogi aur mood behtar rahega.",
+    ],
+  },
+  { // 10 Kumbh
+    ruler: "Shani", el: "vayu", nature: "naye vichaar aur dosti", bias: { love: 0, career: 0.5, money: 0, health: 0 },
+    open: [
+      "aapke naye aur alag vichaar logon ko prabhavit karenge.",
+      "doston aur group ka saath kisi kaam ko aasaan bana dega.",
+      "kuch hatke karne ka mann hoga, aur waqt bhi uske liye anukool hai.",
+      "samaaj ya kisi ki bhalai ke kaam se mann ko khushi milegi.",
+    ],
+    love: [
+      "Partner ko thoda space aur dosti wala pyaar dono chahiye, dono dijiye.",
+      "Dil ki baat dimaag se nahi, dil se kahiye, rishta garm rahega.",
+      "Single hain toh doston ke group mein kisi khaas se mulaqat ho sakti hai.",
+      "Kuch alag aur unique plan partner ko khush kar dega.",
+    ],
+    career: [
+      "Tech, online ya innovation se jude kaam mein aapka idea chal sakta hai.",
+      "Network aur doston se koi achha mauka mil sakta hai.",
+      "Team mein naye tareeke sujhaiye, log aapki baat sunenge.",
+      "Rules se ladne ke bajaye unke andar raasta nikaliye.",
+    ],
+    money: [
+      "Online kamai ya kisi naye platform se fayda ho sakta hai.",
+      "Doston ke saath paise ka lena-dena saaf rakhiye.",
+      "Gadget ya tech par kharch ka mann karega, zaroorat dekh kar kijiye.",
+      "Bachat ke liye koi app ya system shuru karna achha rahega.",
+    ],
+    health: [
+      "Pairon aur circulation ka khayal rakhiye, thoda chaliye phiriye.",
+      "Screen time kam karke aankhon ko aaram dijiye.",
+      "Naya workout ya yoga try karna mazedaar aur faydemand rahega.",
+    ],
+  },
+  { // 11 Meen
+    ruler: "Guru", el: "jal", nature: "kalpana aur karuna", bias: { love: 1, career: 0, money: -0.5, health: 0 },
+    open: [
+      "aapki kalpana aur creativity kisi kaam mein jaan daal degi.",
+      "andar ki awaaz par bharosa kijiye, sahi raasta khud dikhega.",
+      "aapki karuna aur madad ka swabhaav kisi ka bada sahara banega.",
+      "sapnon ko zameen par utaarne ke liye ek chhota sa kadam uthaiye.",
+    ],
+    love: [
+      "Partner ke saath romantic aur sapnon bhari shaam rishte ko khoobsurat banayegi.",
+      "Bhavnaon mein beh kar har baat dil par na lijiye.",
+      "Single hain toh kisi kalakar ya samvedansheel insaan se judaav ho sakta hai.",
+      "Pyaar mein chhota sa surprise dil chhoo lega.",
+    ],
+    career: [
+      "Art, music, healing ya creative kaam mein aapki pratibha chamkegi.",
+      "Kaam mein spasht plan banaiye, sirf sapnon se kaam nahi chalega.",
+      "Kisi ki madad karne se aapke kaam mein bhi raasta khul sakta hai.",
+      "Shaant mann se kiya kaam sabse achha nateeja dega.",
+    ],
+    money: [
+      "Bhavnaon mein aakar kharch ya udhaar dene se bachiye.",
+      "Kisi bharosemand vyakti ki salah se paise ka faisla lijiye.",
+      "Daan-punya se mann ko shaanti milegi, apni kshamta ke hisaab se kijiye.",
+      "Chhoti bachat dheere dheere achha sahara banegi.",
+    ],
+    health: [
+      "Pairon ka khayal rakhiye aur neend poori lijiye.",
+      "Dhyaan ya halka sangeet mann ki thakan door karega.",
+      "Paani khoob pijiye aur bahar ka khaana kam rakhiye.",
+    ],
+  },
 ];
-const H_LOVE = ["Rishton mein mithaas badhegi.", "Partner ke saath khul kar baat kijiye, galatfehmi door hogi.", "Kisi purane dost se mulaqat dil khush karegi.", "Single hain toh nayi pehchaan ban sakti hai."];
-const H_CAREER = ["Ruka hua kaam aage badhega.", "Senior aapke idea ko pasand karenge.", "Naye project ki baat chal sakti hai.", "Aaj details par dhyan dena faydemand rahega."];
-const H_MONEY = ["Kharch soch samajh kar karein.", "Ruka hua paisa wapas aa sakta hai.", "Chhoti bachat aage bada sahara banegi.", "Bade faisle se pehle kisi expert se salah lein."];
-const COLORS = ["Laal", "Peela", "Hara", "Neela", "Safed", "Narangi", "Gulabi", "Baingani"];
-function offlineHoroscope(sign: number, day: string, period: "day" | "week") {
-  const n0 = seedOf(`${sign}|${day}|${period}`);
-  const pick = (a: string[], k: number) => a[(n0 >>> k) % a.length];
-  const n = (n0 % 9) + 1;
-  const sc = (k: number) => 2 + ((n0 >>> k) % 4);
-  const who = `${RASHI[sign]} rashi walon ke liye`;
-  const text = period === "week"
-    ? `Is hafte ${who} ${pick(H_TEXT, 1)} Hafte ke beech mein ${pick(H_TEXT, 3)} Weekend parivaar aur aaram ke liye achha rahega.`
-    : `Aaj ${who} ${pick(H_TEXT, 1)} ${pick(H_TEXT, 4).charAt(0).toUpperCase() + pick(H_TEXT, 4).slice(1)} Parivaar ke saath samay bitayein.`;
-  return {
-    text, love: pick(H_LOVE, 2), career: pick(H_CAREER, 5), money: pick(H_MONEY, 6),
-    lucky_color: COLORS[n % COLORS.length], lucky_number: n, lucky_time: `${(n % 5) + 2}:00 PM to ${(n % 5) + 3}:30 PM`,
-    scores: { love: sc(7), career: sc(9), money: sc(11), health: sc(13) }, live: false,
+
+// Area phrases for the highlight / week-flow sentences (generic, flavoured by the score).
+const H_HI: Record<HArea, string[]> = {
+  love: ["rishton mein garmahat sabse zyada mehsoos hogi", "pyaar aur apnapan ka paksh sabse majboot rahega", "dil ke maamle khushi denge"],
+  career: ["kaam mein raftaar aur pehchaan dono milegi", "career ka paksh sabse majboot dikh raha hai", "mehnat ka asar office mein dikhega"],
+  money: ["paison ka paksh sabse majboot rahega", "aarthik planning ka fayda dikhega", "kamai aur bachat dono mein sudhaar ke sanket hain"],
+  health: ["energy aur sehat achhi rahegi", "body aur mann dono taaza mehsoos karenge", "fitness par dhyan dene ka achha nateeja milega"],
+};
+const H_FLOW: Record<HArea, string[]> = {
+  love: ["rishton mein mithaas badhegi", "apnon ke saath achha samay beetega", "dil ki baat kehne ke mauke milenge"],
+  career: ["kaam mein raftaar aayegi", "ruke kaam aage badhenge", "office mein aapki baat suni jaayegi"],
+  money: ["paison ki planning kaam aayegi", "kharch aur kamai mein santulan banega", "ruka hua paisa aane ke sanket hain"],
+  health: ["energy behtar rahegi", "routine sudharne ka mann hoga", "aaram aur fitness dono par dhyan jaayega"],
+};
+const H_BEST: Record<HArea, string[]> = {
+  love: ["dil ki baat kehne", "partner ke saath plan banane", "rishton ko samay dene"],
+  career: ["naya kaam shuru karne", "zaroori meeting rakhne", "apna idea pesh karne"],
+  money: ["paise se jude faisle lene", "bachat ki shuruaat karne", "zaroori kharid karne"],
+  health: ["naya routine shuru karne", "health checkup karwane", "khud ko aaram dene"],
+};
+const H_TAIL_HI: Record<HArea, string[]> = {
+  love: ["Taare is maamle mein aapke saath hain.", "Mahaul anukool hai."],
+  career: ["Mauka achha hai, use pakadiye.", "Mehnat rang laa sakti hai."],
+  money: ["Aarthik paksh majboot hai.", "Samay anukool hai."],
+  health: [], // health has no text field
+};
+const H_TAIL_LO: Record<HArea, string[]> = {
+  love: ["Thoda dhairya rakhiye.", "Jaldbazi se bachiye."],
+  career: ["Dheere chaliye, par chalte rahiye.", "Bade faisle thoda tal sakte hain."],
+  money: ["Bada kharch abhi tal dijiye.", "Soch samajh kar chaliye."],
+  health: [],
+};
+
+// FNV-1a + mulberry32: a well mixed seeded PRNG (seedOf alone gives correlated picks).
+function hRng(s: string) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  let a = h >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+const hFmtD = (iso: string) => `${Number(iso.slice(8, 10))} ${H_MON[Number(iso.slice(5, 7)) - 1]}`;
+const hAdd = (iso: string, n: number) => new Date(Date.parse(iso + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+const hClock = (min: number) => {
+  const h24 = Math.floor(min / 60) % 24, m = min % 60, ap = h24 < 12 ? "AM" : "PM";
+  return `${h24 % 12 || 12}:${String(m).padStart(2, "0")} ${ap}`;
+};
+
+// when: "today" | "tomorrow" | "week" (only changes wording; the seed already differs by date and period).
+function offlineHoroscope(sign: number, day: string, period: "day" | "week", when: "today" | "tomorrow" | "week" = period === "week" ? "week" : "today") {
+  const S = H_SIGNS[sign], P = H_PLANET[S.ruler], name = RASHI[sign];
+  const r = hRng(`horo|${sign}|${day}|${period}`);
+  const pick = <T,>(a: T[]) => a[Math.floor(r() * a.length)];
+  const areas: HArea[] = ["love", "career", "money", "health"];
+
+  // Scores 2..5: sign leaning + a slow day wave per area + noise; at least one area reads 4+.
+  const dayN = Math.floor(Date.parse(day + "T00:00:00Z") / 864e5);
+  const scores = {} as Record<HArea, number>;
+  areas.forEach((k, i) => {
+    const wave = Math.sin((dayN + sign * 3 + i * 5) / (period === "week" ? 2.3 : 1.7)) * 0.8;
+    scores[k] = Math.max(2, Math.min(5, Math.round(3.1 + S.bias[k] * 0.7 + wave + (r() - 0.5) * 1.6)));
+  });
+  const top = areas.reduce((b, k) => (scores[k] > scores[b] || (scores[k] === scores[b] && S.bias[k] > S.bias[b]) ? k : b), areas[0]);
+  if (scores[top] < 4) scores[top] = 4;
+  const low = areas.filter((k) => k !== top).reduce((b, k) => (scores[k] < scores[b] ? k : b), areas.find((k) => k !== top)!);
+
+  const areaLine = (k: HArea) => {
+    const base = pick(S[k]);
+    const tails = scores[k] >= 5 ? H_TAIL_HI[k] : scores[k] <= 2 ? H_TAIL_LO[k] : [];
+    return tails.length && r() < 0.7 ? `${base} ${pick(tails)}` : base;
+  };
+
+  const W = when === "week" ? "Is hafte" : when === "tomorrow" ? "Kal" : "Aaj";
+  const w = W.charAt(0).toLowerCase() + W.slice(1);
+  const frames = [
+    (o: string) => `${W} ${name} rashi walon ke liye ${o}`,
+    (o: string) => `${S.ruler} ke prabhav se ${w} ${o}`,
+    (o: string) => `${W} ${H_EL_WORD[S.el]} tatva ki ${name} rashi ke liye ${o}`,
+    (o: string) => `${name} rashi: ${w} ${o}`,
+  ];
+  const opener = pick(frames)(pick(S.open));
+
+  let text: string;
+  if (period === "week") {
+    // Best day: biased to the ruler's weekday, else the seeded pick; named with its date.
+    const days = Array.from({ length: 7 }, (_, i) => hAdd(day, i));
+    const rulerDay = days.find((d) => new Date(d + "T00:00:00Z").getUTCDay() === P.wd)!;
+    const best = r() < 0.45 ? rulerDay : pick(days);
+    const bestWd = H_WEEKDAY[new Date(best + "T00:00:00Z").getUTCDay()];
+    const second = areas.filter((k) => k !== top).reduce((b, k) => (scores[k] > scores[b] ? k : b), areas.find((k) => k !== top)!);
+    const flow = `Hafte ki shuruaat mein ${pick(H_FLOW[second])}, aur weekend tak ${pick(H_FLOW[top])}.`;
+    const bestS = `${bestWd} (${hFmtD(best)}) is hafte ka sabse achha din rahega, ${pick(H_BEST[top])} ke liye ise chuniye${best === rulerDay ? `, kyunki yeh aapke swami ${S.ruler} ka din hai` : ""}.`;
+    const hl = pick(S.health);
+    const care = low === "health" ? `Sehat par thoda dhyan dijiye: ${hl.charAt(0).toLowerCase()}${hl.slice(1)}` : hl;
+    text = `${opener} ${flow} ${bestS} ${care}`;
+  } else {
+    const wdToday = new Date(day + "T00:00:00Z").getUTCDay();
+    const ownDay = wdToday === P.wd ? ` ${H_WEEKDAY[wdToday]} aapke swami ${S.ruler} ka din hai, isliye bhi mann utsaahit rahega.` : "";
+    const hi = `${pick(["Sabse achhi baat yeh ki", "Khaas baat yeh ki", "Graho ka ishaara hai ki"])} ${pick(H_HI[top])}.`;
+    text = `${opener} ${hi}${ownDay} ${pick(S.health)}`;
+  }
+
+  // Lucky colour: mostly the ruler's colours, sometimes the element's. Number: ruler's number or a friendly one.
+  const lucky_color = r() < 0.75 ? pick(P.colors) : pick(H_EL_COLOR[S.el]);
+  const lucky_number = r() < 0.4 ? P.num : pick([...P.friends, ((sign + dayN) % 9) + 1]);
+  // Lucky time: a window between 7 AM and 8:30 PM, fire/air signs lean earlier, earth/water later; 30-min steps.
+  const baseMin = (S.el === "agni" || S.el === "vayu" ? 7 * 60 : 10 * 60) + Math.floor(r() * 20) * 30;
+  const start = Math.min(baseMin, 19 * 60), dur = 60 + Math.floor(r() * 3) * 30;
+  const lucky_time = `${hClock(start)} to ${hClock(start + dur)}`;
+
+  return {
+    text, love: areaLine("love"), career: areaLine("career"), money: areaLine("money"),
+    lucky_color, lucky_number, lucky_time, scores, live: false,
+  };
+}
+// HORO_GEN_END
 
 H["horoscope"] = async ({ req, body }) => {
   await requireUser(req);
@@ -1651,7 +2156,7 @@ H["horoscope"] = async ({ req, body }) => {
   try {
     const raw = await claude(
       `You write ${key === "week" ? "weekly" : "daily"} Vedic horoscopes for the Astro app in warm Hinglish. Respond with only a JSON object, no prose, with keys: "text" (3 sentences for the ${key === "week" ? "week" : "day"}), "love" (1 sentence), "career" (1 sentence), "money" (1 sentence), "lucky_color" (one colour word), "lucky_number" (integer 1-9), "lucky_time" (like "4:00 PM to 5:30 PM"), "scores" (object with love, career, money, health integers 1-5). No fear, no disasters, no paid remedies.`,
-      [{ role: "user", content: `Sign: ${RASHI[sign]} (${RASHI_EN[sign]}) moon sign. ${key === "week" ? `Week starting ${day}` : `Date: ${day}`}.` }],
+      [{ role: "user", content: `Sign: ${RASHI[sign]} (${RASHI_EN[sign]}) moon sign; swami (ruler) ${H_SIGNS[sign].ruler}, ${H_SIGNS[sign].el} tatva, nature: ${H_SIGNS[sign].nature}. Write it for this sign only, not a generic template. Prefer a lucky colour of the ruler (${[...new Set(H_PLANET[H_SIGNS[sign].ruler].colors)].join(", ")}). ${key === "week" ? `Week starting ${day}: give a week overview and name the best day of the week.` : `Date: ${day}.`}` }],
       700,
     );
     bodyJ = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
@@ -1659,7 +2164,7 @@ H["horoscope"] = async ({ req, body }) => {
     await admin.from("astro_horoscopes").upsert({ sign, day, period: key, body: bodyJ });
   } catch (e) {
     if (ai) console.error("horo_ai", e);
-    bodyJ = offlineHoroscope(sign, day, key);
+    bodyJ = offlineHoroscope(sign, day, key, period as "today" | "tomorrow" | "week");
   }
   return { ...bodyJ, ...extra };
 };

@@ -439,3 +439,36 @@ html.zo-offline .hc-dot,html.zo-offline .hc-dot.busy{background:#6E6680;box-shad
 .h2z-chg{margin-top:-10px}
 .h2c-plate .nm.xlong{font-size:13.5px;letter-spacing:-.1px}
 .h2c-plate .nm.xlong{font-size:13px}
+/* home2 v2: one full-bleed scene per card, one card per swipe */
+.h2car{gap:14px}
+.h2c{scroll-snap-stop:always;isolation:isolate;contain:paint;transform:translateZ(0);-webkit-mask-image:-webkit-radial-gradient(white,black)}
+.h2c-art{z-index:0}
+.h2c-halo{position:absolute;z-index:1;left:50%;top:26%;width:86%;aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(closest-side,rgba(255,226,170,.55),rgba(255,190,110,.18) 60%,transparent);pointer-events:none}
+.h2c-cut{position:absolute;z-index:2;top:16px;width:116%;left:-8%;height:auto;filter:drop-shadow(0 0 14px rgba(255,200,120,.45)) saturate(1.06)}
+.h2c-cut.l{left:-15%}
+.t-tarot .h2c-cut{filter:drop-shadow(0 0 16px rgba(220,150,255,.55)) saturate(1.04)}
+.t-vedic .h2c-cut{filter:drop-shadow(0 0 16px rgba(255,170,90,.5)) saturate(1.06)}
+.t-tarot .h2c-halo{background:radial-gradient(closest-side,rgba(230,170,255,.5),rgba(170,90,255,.16) 60%,transparent)}
+.h2c-arch{position:absolute;z-index:2;top:46px;left:50%;transform:translateX(-50%);width:50%;aspect-ratio:5/6;border-radius:999px 999px 18px 18px;overflow:hidden;padding:0;
+  border:3px solid #FFD27A;box-shadow:0 0 0 5px rgba(255,210,122,.18),0 0 0 7px rgba(120,40,10,.35),0 0 42px rgba(255,190,80,.75);background:#5A2A12}
+.h2c-arch img{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 22%;transform:scale(1.04);filter:saturate(1.12) contrast(1.06) brightness(1.04)}
+.h2c-arch::after{content:"";position:absolute;inset:0;border-radius:inherit;background:radial-gradient(85% 70% at 50% 38%,transparent 55%,rgba(60,14,4,.55) 100%),linear-gradient(180deg,rgba(255,200,120,.16),transparent 30%,transparent 70%,rgba(80,20,60,.45));box-shadow:inset 0 0 18px rgba(255,190,90,.5)}
+.h2c.has-arch .h2c-halo{top:34%;width:96%;background:radial-gradient(closest-side,rgba(255,226,150,.75),rgba(255,170,60,.25) 60%,transparent)}
+.h2c-fg{position:absolute;inset:0;width:100%;height:100%;z-index:3;pointer-events:none}
+.h2c-shade{z-index:4}
+.h2c-cat,.h2c-btm,.h2c-busy{z-index:5}
+.h2c-plate{-webkit-backdrop-filter:none;backdrop-filter:none;background:rgba(52,12,100,.88)}
+.h2c.has-cut .h2c-shade,.h2c.has-arch .h2c-shade{background:linear-gradient(180deg,rgba(20,4,40,.3) 0%,transparent 15%,transparent 50%,rgba(42,8,70,.5) 70%,rgba(28,6,52,.9) 100%)}
+.h2c.busy .h2c-cut,.h2c.busy .h2c-arch img,.h2c.busy .h2c-fg,.h2c.busy .h2c-halo{filter:grayscale(.85) brightness(.6)}
+.h2c.has-cut::after,.h2c.has-arch::after{content:"";position:absolute;inset:0;z-index:3;pointer-events:none;mix-blend-mode:soft-light;background:radial-gradient(70% 50% at 82% 40%,rgba(255,200,120,.7),transparent 70%),linear-gradient(180deg,rgba(120,40,200,.35),transparent 40%,rgba(90,20,140,.5))}
+.t-tarot.h2c.has-cut::after{background:radial-gradient(70% 50% at 82% 25%,rgba(240,190,255,.7),transparent 70%),linear-gradient(180deg,rgba(110,40,220,.4),transparent 40%,rgba(80,20,150,.55))}
+/* zodiac card: Hindi rashi big, English + birth date small beside it */
+.h2z-top{gap:9px}
+.h2z-sign.sm{font-size:20px}.h2z-sign.xs{font-size:17.5px}
+.h2z-meta{display:flex;flex-direction:column;justify-content:center;min-width:0;line-height:1.2}
+.h2z-en{font-size:12.5px;font-weight:700;color:#FFE7A8;letter-spacing:.2px;white-space:nowrap}
+.h2z-meta .h2z-dob{font-size:11.5px}
+.h2z-top .h2z-edit{margin-left:auto}
+.h2z-pick b{font:800 13px/1.2 Saira,system-ui,sans-serif;letter-spacing:.5px}
+.h2car{touch-action:pan-y}
+.h2car.drag{scroll-snap-type:none}
