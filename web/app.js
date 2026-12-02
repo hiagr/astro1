@@ -109,6 +109,14 @@ function openSheet(html, onClose) {
   return $('.sheet', root);
 }
 function closeSheet() { const r = $('#sheetRoot'); if (r) r.innerHTML = ''; }
+// In-app confirm (native confirm() looks wrong in the Android WebView and blocks the UI thread).
+function ask(title, body, yes = 'Yes', no = 'Cancel') {
+  return new Promise(res => {
+    const sh = openSheet(`<p class="h2">${esc(title)}</p>${body ? `<p class="mut">${esc(body)}</p>` : ''}<button class="btn" id="askY">${esc(yes)}</button><button class="btn2" id="askN">${esc(no)}</button>`, () => res(false));
+    $('#askY', sh).onclick = () => { closeSheet(); res(true); };
+    $('#askN', sh).onclick = () => { closeSheet(); res(false); };
+  });
+}
 
 // ---------- login ----------
 routes.login = async () => {
@@ -251,7 +259,7 @@ routes.astro = async (id) => {
   cta.innerHTML = `<button class="btn" id="start">${label}</button><p class="small" style="text-align:center;margin-top:8px">${live ? '' : trial ? `Free trial, then you choose whether to continue at ${rupee(a.rate)}/min. Nothing is charged automatically.` : pass ? `${w.pass_minutes} Zo Pass minutes left.` : `Billed per minute from wallet (balance ${rupee(w.balance)}). End anytime.`}</p>`;
   const start = async (q) => {
     if (live) return go('#/chat/' + id + (q ? '?q=' + encodeURIComponent(q) : ''));
-    if (S.live && S.live.astrologer_id !== id && !confirm(`End your chat with ${S.astroMap[S.live.astrologer_id]?.first_name} and start a new one?`)) return;
+    if (S.live && S.live.astrologer_id !== id && !(await ask(`End your chat with ${S.astroMap[S.live.astrologer_id]?.first_name}?`, 'Only one chat can run at a time. Your current chat will end and you will see its summary in Chats.', 'End it and start new'))) return;
     const b = $('#start'); b.disabled = true; b.textContent = 'Connecting…';
     try { const r = await api('chat.start', { astrologer_id: id }); S.live = r.state; await refreshWallet(); go('#/chat/' + id + (q ? '?q=' + encodeURIComponent(q) : '')); }
     catch (e) {
@@ -353,7 +361,7 @@ routes.chat = async (arg) => {
   $('#sendB').onclick = send;
   tx.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
   tx.oninput = () => { tx.style.height = 'auto'; tx.style.height = Math.min(120, tx.scrollHeight) + 'px'; };
-  $('#endB').onclick = async () => { if (!confirm('End this chat?')) return; try { const r = await api('chat.end', { session_id: st.session_id }); await setState(r.state); } catch (e) { toast(errText(e)); } };
+  $('#endB').onclick = async () => { if (!(await ask('End this chat?', 'You will only be charged for minutes already used.', 'End chat', 'Keep chatting'))) return; try { const r = await api('chat.end', { session_id: st.session_id }); await setState(r.state); } catch (e) { toast(errText(e)); } };
 
   function lockSheet() {
     const w = S.wallet, trialOver = st.status === 'awaiting_consent', pass = passOn() && w.pass_minutes > 0, can = pass || w.balance >= st.rate;
