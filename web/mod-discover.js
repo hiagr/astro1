@@ -308,12 +308,15 @@ R.home = async () => {
   hero.innerHTML = heroHtml();
   hero.querySelectorAll('[data-start]').forEach(b => b.onclick = () => startSheet(b.dataset.start));
   const paintPred = up => { const html = up ? predHtml(up) : ''; if (pslot.dataset.k !== html) { pslot.dataset.k = html; pslot.innerHTML = html; } };
-  paintPred(nextPred(predCache()));
+  const cachedUp = nextPred(predCache());
+  // First launch (no cached list) for a user with a chart: reserve the slot with a shimmer so the card doesn't push content down.
+  if (!cachedUp && p.chart && !lsGet(PRED_KEY, null)) { pslot.dataset.k = 'skel'; pslot.innerHTML = '<div class="card col dpred dpskel" aria-busy="true" aria-label="Loading predictions"><span class="dskel" style="width:45%"></span><span class="dskel" style="width:70%;height:18px"></span><span class="dskel" style="width:90%"></span></div>'; }
+  else paintPred(cachedUp);
   api('predictions.list').then(r => {
     const list = Array.isArray(r?.predictions) ? r.predictions : [];
     predCache(list);
     if (pslot.isConnected) paintPred(nextPred(list));
-  }).catch(() => {});
+  }).catch(() => { if (pslot.dataset.k === 'skel') paintPred(null); });
   horoP.then(h => { const l = $('#hL', v); if (l) { l.textContent = horoLine(h); l.removeAttribute('aria-busy'); l.removeAttribute('aria-label'); } })
     .catch(() => { const l = $('#hL', v); if (l && !horoHit) { l.textContent = 'Tap to read today\'s horoscope.'; l.removeAttribute('aria-busy'); l.removeAttribute('aria-label'); } });
   // Keep the bell dot and the "Chat in progress" card fresh without blocking first paint.
