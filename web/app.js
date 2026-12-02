@@ -18,6 +18,7 @@ const ERR = {
   otp_not_requested: 'Request an OTP first.', astrologer_busy: 'This astrologer is in another chat right now.', unknown_action: 'This feature is not available yet. Please update the app.', empty_message: 'Type a message first.', name_required: 'Enter your name.', dob_invalid: 'Enter a valid date of birth.',
   tob_required: 'Enter your birth time, or tick "I don\'t know my birth time".', place_required: 'Enter your birth place.',
   need_recharge: 'Not enough balance.', not_signed_in: 'Please sign in again.', profile_required: 'Add your birth details first.',
+  too_young: 'You need to be at least 13 to use Zo Astro.', invalid_picks: 'Pick 3 different cards.', invalid_amount: 'Enter an amount between ₹50 and ₹10,000.',
   network: 'No connection. Check your internet and retry.', server_error: 'Something went wrong on our side. Please retry.',
 };
 

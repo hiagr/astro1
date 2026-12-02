@@ -2,7 +2,7 @@
 // Auth is checked here (verify_jwt is off so the OTP login actions can run before a session exists).
 import { createClient } from "npm:@supabase/supabase-js@2";
 import Anthropic from "npm:@anthropic-ai/sdk";
-import { computeChart, RASHI, RASHI_EN } from "./chart.ts";
+import { computeChart, siderealAt, RASHI, RASHI_EN } from "./chart.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -15,8 +15,14 @@ const FIXED_OTP = Deno.env.get("ASTRO_FIXED_OTP") || "123456";
 const RZP_ID = Deno.env.get("RAZORPAY_KEY_ID") || "";
 const RZP_SECRET = Deno.env.get("RAZORPAY_KEY_SECRET") || "";
 const PEPPER = Deno.env.get("ASTRO_OTP_PEPPER") || SERVICE_KEY.slice(-16);
-const TAROT_PRICE = 49, PASS_PRICE = 199;
+const TAROT_PRICE = 49, PASS_PRICE = 199, RATE = 20;
 const PACKS = [50, 100, 200, 500, 1000];
+const CUSTOM_MIN = 50, CUSTOM_MAX = 10000;
+const FIRST_BONUS = { pct: 50, cap: 100 };
+const MIN_VERSION = Deno.env.get("ASTRO_MIN_VERSION") || "1.0.0";
+const LATEST_VERSION = Deno.env.get("ASTRO_LATEST_VERSION") || "1.0.0";
+// Optional maintenance window, e.g. ASTRO_MAINTENANCE='{"until":"2026-12-03T10:00:00Z","message":"..."}'
+const MAINTENANCE = (() => { try { const m = JSON.parse(Deno.env.get("ASTRO_MAINTENANCE") || "null"); return m && m.until && new Date(m.until).getTime() > Date.now() ? m : null; } catch { return null; } })();
 
 const admin = createClient(SB_URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 const ai = AI_KEY ? new Anthropic({ apiKey: AI_KEY, timeout: 40_000, maxRetries: 1 }) : null;
@@ -116,9 +122,14 @@ Chart (Vedic, sidereal): Lagna ${c.lagna}, Moon sign ${c.rashi}, Sun in ${c.sun}
 Earlier things this user discussed with astrologers (stay consistent, never contradict):
 ${preds || "- nothing yet"}`;
 }
+function langRule(p: any) {
+  if (p?.reply_language === "english") return "Reply in simple, warm English.";
+  if (p?.reply_language === "hindi") return "Reply in simple Hindi written in Devanagari script.";
+  return "Reply in natural Hinglish (Hindi in English letters mixed with simple English) unless the user writes in pure English or Hindi script, then match them.";
+}
 function persona(a: any, p: any, preds: string) {
   return `You are ${a.name}, an AI astrologer in the Zo Astro app. Persona: ${a.voice}.
-Reply in natural Hinglish (Hindi in English letters mixed with simple English) unless the user writes in pure English or Hindi script, then match them. Write like a WhatsApp chat: 2 to 4 short sentences, no lists, no markdown, no emoji.
+${langRule(p)} Write like a WhatsApp chat: 2 to 4 short sentences, no lists, no markdown, no emoji.
 Rules:
 1. Answer the exact question first and directly. Never reply with only a greeting or an unrelated question.
 2. Give specific dated windows of at most 2 months (e.g. "10 Feb se 25 Mar 2027 ke beech") with one short astrological reason from the user's chart (house, planet, dasha or transit).
@@ -130,9 +141,179 @@ Rules:
 ${brief(p, preds)}`;
 }
 
+// ---------------- shared helpers ----------------
+const IST = 5.5 * 3600e3;
+const istDate = (ms = Date.now()) => new Date(ms + IST).toISOString().slice(0, 10);
+const addDays = (iso: string, n: number) => new Date(Date.parse(iso + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+const fmtD = (iso: string) => `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
+const ordN = (n: number) => n + (n === 1 ? "st" : n === 2 ? "nd" : n === 3 ? "rd" : "th");
+const seedOf = (s: string) => [...s].reduce((x, ch) => (x * 31 + ch.charCodeAt(0)) >>> 0, 7);
+const isUuid = (v: unknown) => typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+const MALE = new Set(["vishnu", "jyotish"]);
+const say = (astroId: string, female: string, male: string) => (MALE.has(astroId) ? male : female);
+
+async function notify(uid: string, kind: string, title: string, body: string, link: string | null = null) {
+  const { error } = await admin.from("astro_notifications").insert({ user_id: uid, kind, title, body, link });
+  if (error) console.error("notify", error);
+}
+async function unreadCount(uid: string) {
+  const { count } = await admin.from("astro_notifications").select("id", { count: "exact", head: true })
+    .eq("user_id", uid).eq("read", false).gte("created_at", new Date(Date.now() - 30 * 864e5).toISOString());
+  return count || 0;
+}
+
+// Life areas: keyword detection (user text, interests) and the house each area is read from.
+const AREA_RX: [RegExp, string][] = [
+  [/shaadi|shadi|marriage|vivah|rishta|wedding/i, "Marriage"],
+  [/\bex\b|breakup|pyaar|love|crush|girlfriend|boyfriend|partner|relationship/i, "Love"],
+  [/videsh|abroad|foreign|visa|canada|usa|\buk\b|australia/i, "Foreign settlement"],
+  [/business|dhandha|startup/i, "Business"],
+  [/job|naukri|career|promotion|interview|office|boss|switch/i, "Career"],
+  [/paisa|money|karza|loan|income|salary|invest|aamdani/i, "Money"],
+  [/study|studies|exam|padhai|college|admission/i, "Studies"],
+  [/health|sehat|bimar|tabiyat/i, "Health"],
+  [/family|ghar|parivaar|saas|parents|bachche|baby/i, "Family"],
+];
+const areaOf = (t: string) => AREA_RX.find(([rx]) => rx.test(t || ""))?.[1] || "General";
+const AREA_HOUSE: Record<string, [number, string]> = {
+  Marriage: [7, "shaadi aur partnership"], Love: [5, "prem aur rishton"], Career: [10, "karma aur career"], Business: [10, "karobaar"],
+  Money: [11, "aamdani aur laabh"], "Foreign settlement": [12, "videsh aur door ki yatra"], Studies: [5, "vidya aur buddhi"],
+  Health: [1, "sharir aur urja"], Family: [4, "ghar aur parivaar"], General: [1, "jeevan ki disha"],
+};
+const AREA_LINE: Record<string, string> = {
+  Marriage: "shaadi ki baat aage badhne ka mazboot yog hai. Is samay jo rishta aayega ya jo baat chal rahi hai, usmein family ka saath milega.",
+  Love: "aapke dil ke rishte mein saaf badlav dikh raha hai. Jo baat ab tak ruki hui thi, woh is samay khul kar saamne aayegi.",
+  Career: "career mein naya mauka ya promotion ki baat banne ke strong yog hain. Is samay interview ya nayi zimmedari ko haan kehna faydemand rahega.",
+  Business: "karobaar mein nayi deal ya badhat ke yog hain. Planning pehle se taiyar rakhiye, mauka jaldi aayega.",
+  Money: "ruka hua paisa wapas aane ya aamdani badhne ke yog hain. Bade kharch ka faisla is samay soch samajh kar lijiye.",
+  "Foreign settlement": "videsh se judi koi achhi khabar ya visa mein pragati ke yog hain. Documents pehle se taiyar rakhiye.",
+  Studies: "padhai aur exams mein mehnat ka poora phal milne ke yog hain. Is samay dhyan bhatakne mat dijiye.",
+  Health: "energy aur mann dono behtar hone ke yog hain. Roz thodi walk aur samay par neend se faayda dugna hoga.",
+  Family: "ghar mein khushi ki khabar ya rishton mein mithaas ke yog hain. Chhoti baaton ko dil par mat lijiye.",
+  General: "jeevan mein ek positive mod aane ke yog hain. Jo kaam aap taal rahe the, use shuru karne ka yahi samay hai.",
+};
+
+// "12 Jan se 25 Feb 2027" (also "12 Jan 2027 to 25 Feb 2027") -> ISO dates.
+const MON_RX = "(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*";
+function parseWindows(text: string) {
+  const re = new RegExp(`(\\d{1,2})\\s+${MON_RX}\\.?,?\\s*(\\d{4})?\\s+(?:se|to|till|until|and|-|–)\\s+(\\d{1,2})\\s+${MON_RX}\\.?,?\\s*(\\d{4})`, "gi");
+  const mi = (m: string) => MONTHS.findIndex(x => x.toLowerCase() === m.slice(0, 3).toLowerCase());
+  const out: { from: string; to: string; match: string }[] = [];
+  for (const m of text.matchAll(re)) {
+    const d1 = +m[1], m1 = mi(m[2]), d2 = +m[4], m2 = mi(m[5]), y2 = +m[6];
+    let y1 = m[3] ? +m[3] : y2;
+    if (!m[3] && (m1 > m2 || (m1 === m2 && d1 > d2))) y1 = y2 - 1;
+    const f = new Date(Date.UTC(y1, m1, d1)), t = new Date(Date.UTC(y2, m2, d2));
+    if (f.getUTCDate() !== d1 || t.getUTCDate() !== d2 || t < f || t.getTime() - f.getTime() > 400 * 864e5) continue;
+    out.push({ from: f.toISOString().slice(0, 10), to: t.toISOString().slice(0, 10), match: m[0] });
+  }
+  return out;
+}
+function sentenceWith(text: string, frag: string) {
+  if (text.length <= 320) return text;
+  return text.split(/(?<=[.!?।])\s+/).find(s => s.includes(frag)) || text.slice(0, 320);
+}
+
+type PredIn = { area: string; window_from: string; window_to: string; text: string; astrologer_id: string | null; session_id?: string | null; source: "first_reading" | "chat" };
+const PRED_COLS = "id,area,window_from,window_to,text,astrologer_id,said_at,source,outcome,session_id";
+async function savePredictions(uid: string, list: PredIn[]) {
+  if (!list.length) return [];
+  const { data, error } = await admin.from("astro_predictions").insert(list.map(p => ({ ...p, user_id: uid }))).select(PRED_COLS);
+  if (error) { console.error("pred_insert", error); return []; }
+  for (const p of data as any[]) {
+    await notify(uid, "prediction", `Prediction saved: ${p.area}`, `${fmtD(p.window_from)} se ${fmtD(p.window_to)}: ${String(p.text).slice(0, 120)}`, "#/predictions");
+    // Demo: the "window opening soon" reminder is seeded at save time instead of being scheduled.
+    await notify(uid, "window", `${p.area} window khulne wala hai`, `Aapka predicted samay ${fmtD(p.window_from)} se shuru ho raha hai. Taiyaar rahiye!`, "#/predictions");
+  }
+  return data as any[];
+}
+
+async function getProfile(uid: string) {
+  const { data } = await admin.from("astro_profiles").select("*").eq("user_id", uid).single();
+  return data as any;
+}
+function chartFor(p: any) {
+  return computeChart(p.dob, p.tob ? String(p.tob).slice(0, 5) : null, p.place || "");
+}
+
+// One cliffhanger message per trial when <= 15 s are left (inserted on tick or send).
+async function maybeCliffhanger(uid: string, st: any) {
+  if (!st || st.error || st.mode !== "trial" || st.status !== "active" || st.cliffhanger_sent || st.trial_left > 15) return st;
+  const { data: claimed } = await admin.from("astro_sessions").update({ cliffhanger_sent: true })
+    .eq("id", st.session_id).eq("user_id", uid).eq("cliffhanger_sent", false).select("id");
+  if (!claimed?.length) return { ...st, cliffhanger_sent: true };
+  const [p, { data: lastQ }] = await Promise.all([
+    getProfile(uid),
+    admin.from("astro_messages").select("content").eq("session_id", st.session_id).eq("role", "user").order("id", { ascending: false }).limit(1),
+  ]);
+  const area = lastQ?.[0] ? areaOf(lastQ[0].content) : areaOf((p?.interests || []).join(" "));
+  const [, meaning] = AREA_HOUSE[area] || AREA_HOUSE.General;
+  const when = Date.now() + 60 * 864e5, lagS = p?.chart?.lagS ?? 0;
+  const juH = ((Math.floor(siderealAt("Ju", when) / 30) - lagS + 12) % 12) + 1;
+  const name = (p?.name || "").split(" ")[0] || "aap";
+  const text = `Ek minute ${name}... aapke chart mein mujhe ek aur cheez dikh rahi hai jo bahut important hai. ${MONTHS[new Date(when).getMonth()]} mein Guru (Jupiter) aapke ${ordN(juH)} house ko activate karega, aur ${meaning} ke liye yeh ek bada turning point ban sakta hai. Iska sahi samay aur kya karna chahiye, woh main abhi detail mein ${say(st.astrologer_id, "batati", "batata")} hoon...`;
+  await admin.from("astro_messages").insert({ session_id: st.session_id, user_id: uid, astrologer_id: st.astrologer_id, role: "assistant", content: text, meta: { cliffhanger: true } });
+  return { ...st, cliffhanger_sent: true };
+}
+
+async function busyAlternatives(target: string) {
+  const { data: all } = await admin.from("astro_astrologers").select("id,areas,busy,sort").eq("active", true).order("sort");
+  const t = (all || []).find((a: any) => a.id === target) as any;
+  const tAreas = new Set<string>(t?.areas || []);
+  return (all || []).filter((a: any) => a.id !== target && !a.busy)
+    .map((a: any) => ({ id: a.id, score: (a.areas || []).filter((x: string) => tAreas.has(x)).length, sort: a.sort }))
+    .sort((a, b) => b.score - a.score || a.sort - b.sort).slice(0, 3).map(a => a.id);
+}
+
+// Demo support desk: Payment tickets get an automatic reply a few seconds after creation.
+async function autoResolveTickets(uid: string) {
+  const { data: open } = await admin.from("astro_tickets").select("*").eq("user_id", uid).eq("status", "open")
+    .ilike("type", "payment%").lt("created_at", new Date(Date.now() - 5000).toISOString());
+  for (const t of (open || []) as any[]) {
+    let reply = "Humne aapka payment check kiya. Aapke wallet aur transactions sahi hain. Agar bank se paisa kata hai aur wallet mein nahi aaya, toh woh 5 se 7 working days mein apne aap wapas aa jayega.";
+    if (t.tx_id) {
+      const { data: tx } = await admin.from("astro_transactions").select("*").eq("id", t.tx_id).eq("user_id", uid).maybeSingle();
+      if (tx?.direction === "failed") reply = `Humne check kiya: ₹${tx.amount} wala yeh payment fail hua tha aur Zo Astro ne koi paisa nahi liya. Agar bank ne paisa kaata dikh raha hai, toh woh 5 se 7 working days mein apne aap wapas aa jayega.`;
+      else if (tx?.direction === "credit") reply = `Humne check kiya: ₹${tx.amount} aapke wallet mein credit ho chuka hai (us waqt balance ₹${tx.balance_after}). Koi paisa atka hua nahi hai.`;
+      else if (tx) reply = `Humne check kiya: "${tx.label}" ke liye ₹${tx.amount} sahi tarah se record hua hai. Agar aapko lagta hai yeh galat hai, toh reply mein detail bhejiye.`;
+    }
+    const { data: upd } = await admin.from("astro_tickets").update({ status: "resolved", reply, resolved_at: new Date().toISOString() })
+      .eq("id", t.id).eq("status", "open").select("id");
+    if (upd?.length) await notify(uid, "ticket", "Support ticket resolved", reply.slice(0, 140), "#/help");
+  }
+}
+
+// Fields accepted by settings.save (and profile.save). Returns only keys that were sent and valid.
+const LANGS = ["hinglish", "hindi", "english"];
+function parseSettings(body: any, current: any) {
+  const row: Record<string, unknown> = {};
+  if ("fast_timers" in body) row.fast_timers = !!body.fast_timers;
+  if ("language" in body) { if (!LANGS.includes(body.language)) fail(400, "invalid_language"); row.language = body.language; }
+  if ("reply_language" in body) { if (!LANGS.includes(body.reply_language)) fail(400, "invalid_language"); row.reply_language = body.reply_language; }
+  if ("chart_style" in body) { if (!["north", "south"].includes(body.chart_style)) fail(400, "invalid_chart_style"); row.chart_style = body.chart_style; }
+  if ("notif" in body) {
+    if (!body.notif || typeof body.notif !== "object") fail(400, "invalid_notif");
+    const cur = current?.notif || {}, n: Record<string, boolean> = {};
+    for (const k of ["astro", "horoscope", "offers", "whatsapp"]) n[k] = k in body.notif ? !!body.notif[k] : (k in cur ? !!cur[k] : k !== "whatsapp");
+    row.notif = n;
+  }
+  if ("notif_ask" in body) {
+    const a = body.notif_ask || {};
+    const last = a.last == null ? null : String(a.last).slice(0, 40);
+    row.notif_ask = { count: Math.max(0, Math.min(10, Math.floor(Number(a.count) || 0))), last };
+  }
+  return row;
+}
+
 // ---------------- handlers ----------------
 type Ctx = { req: Request; body: any };
 const H: Record<string, (c: Ctx) => Promise<unknown>> = {};
+
+H["config"] = async () => ({
+  min_version: MIN_VERSION, latest_version: LATEST_VERSION, maintenance: MAINTENANCE,
+  trial_seconds: 120, rate: RATE, tarot: TAROT_PRICE, pass: PASS_PRICE, packs: PACKS,
+  custom_min: CUSTOM_MIN, custom_max: CUSTOM_MAX, first_recharge_bonus: FIRST_BONUS,
+});
 
 H["otp.request"] = async ({ body }) => {
   const phone = normPhone(body.phone);
@@ -149,6 +330,22 @@ H["otp.request"] = async ({ body }) => {
   return { sent: true, expires_in: 300, ...(DEMO_OTP ? { demo_code: code } : {}) };
 };
 
+// Account deleted more than 7 days ago and signing in again: wipe personal data, forfeit wallet, start fresh.
+async function purgeAccount(uid: string) {
+  const { data: w } = await admin.from("astro_wallets").select("balance").eq("user_id", uid).single();
+  await admin.from("astro_sessions").delete().eq("user_id", uid); // cascades messages
+  await Promise.all([
+    admin.from("astro_predictions").delete().eq("user_id", uid),
+    admin.from("astro_notifications").delete().eq("user_id", uid),
+    admin.from("astro_tarot").delete().eq("user_id", uid),
+    admin.from("astro_notify_requests").delete().eq("user_id", uid),
+  ]);
+  // trial_used / free_tarot_used stay as they are so the free trial cannot be farmed by deleting.
+  await admin.from("astro_wallets").update({ balance: 0, pass_until: null, pass_minutes: 0, pass_tarot: 0, updated_at: new Date().toISOString() }).eq("user_id", uid);
+  if (w && w.balance > 0) await admin.from("astro_transactions").insert({ user_id: uid, direction: "debit", amount: w.balance, kind: "forfeit", label: "Wallet balance forfeited (account deleted)", balance_after: 0 });
+  await admin.from("astro_profiles").update({ name: null, gender: null, dob: null, tob: null, tob_unknown: false, place: null, lat: null, lon: null, interests: [], chart: null, first_reading: null, favs: [], last_horoscope_notif: null, deleted_at: null, updated_at: new Date().toISOString() }).eq("user_id", uid);
+}
+
 H["otp.verify"] = async ({ body }) => {
   const phone = normPhone(body.phone);
   const code = String(body.code || "").trim();
@@ -164,35 +361,83 @@ H["otp.verify"] = async ({ body }) => {
 
   const email = `91${phone}@phone.zoastro.app`;
   const password = randHex(24);
-  let isNew = false;
-  const { data: prof } = await admin.from("astro_profiles").select("user_id").eq("phone", phone).maybeSingle();
+  let isNew = false, restored = false;
+  const { data: prof } = await admin.from("astro_profiles").select("user_id,deleted_at").eq("phone", phone).maybeSingle();
   let uid = prof?.user_id as string | undefined;
   if (uid) {
     const { error } = await admin.auth.admin.updateUserById(uid, { password });
     if (error) fail(500, "auth_error", { detail: error.message });
+    if (prof!.deleted_at) {
+      if (Date.now() - new Date(prof!.deleted_at).getTime() < 7 * 864e5) {
+        await admin.from("astro_profiles").update({ deleted_at: null }).eq("user_id", uid);
+        restored = true;
+        await notify(uid, "welcome", "Welcome back!", "Aapka account restore ho gaya hai. Wallet, chats aur predictions sab wahi hain.", "#/home");
+      } else {
+        await purgeAccount(uid);
+        isNew = true;
+        await notify(uid, "welcome", "Zo Astro mein swagat hai!", "Pehli chat ka free trial aapka intezaar kar raha hai.", "#/home");
+      }
+    }
   } else {
     const { data, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { phone: "+91" + phone, app: "zo-astro" } });
     if (error) fail(500, "auth_error", { detail: error.message });
     uid = data.user!.id; isNew = true;
     await admin.from("astro_profiles").insert({ user_id: uid, phone });
     await admin.from("astro_wallets").insert({ user_id: uid });
+    await notify(uid, "welcome", "Zo Astro mein swagat hai!", "Apni kundli banaiye aur pehli chat ka free trial lijiye.", "#/home");
   }
   const anon = createClient(SB_URL, ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data: s, error: se } = await anon.auth.signInWithPassword({ email, password });
   if (se || !s.session) fail(500, "auth_error", { detail: se?.message });
-  return { session: s.session, is_new: isNew };
+  return { session: s.session, is_new: isNew, restored };
 };
 
 H["me"] = async ({ req }) => {
   const uid = await requireUser(req);
-  const [{ data: profile }, { data: wallet }, { data: live }] = await Promise.all([
+  const [{ data: profile0 }, { data: wallet }, { data: live }, { data: busyRows }, { count: paidRecharges }] = await Promise.all([
     admin.from("astro_profiles").select("*").eq("user_id", uid).single(),
     admin.from("astro_wallets").select("*").eq("user_id", uid).single(),
     admin.from("astro_sessions").select("id").eq("user_id", uid).neq("status", "ended").order("started_at", { ascending: false }).limit(1),
+    admin.from("astro_astrologers").select("id").eq("active", true).eq("busy", true),
+    admin.from("astro_payments").select("id", { count: "exact", head: true }).eq("user_id", uid).eq("purpose", "recharge").eq("status", "paid"),
   ]);
+  let profile: any = profile0;
+  // Backfill charts made before planets/dosh existed.
+  if (profile?.dob && profile.place && (!profile.chart || !profile.chart.planets)) {
+    const chart = chartFor(profile);
+    const { data } = await admin.from("astro_profiles").update({ chart }).eq("user_id", uid).select().single();
+    if (data) profile = data;
+  }
+  // Daily horoscope notification: one per IST day, on the first `me` call.
+  const today = istDate();
+  if (profile?.chart && profile.last_horoscope_notif !== today && profile.notif?.horoscope !== false) {
+    const { data: claimed } = await admin.from("astro_profiles").update({ last_horoscope_notif: today })
+      .eq("user_id", uid).or(`last_horoscope_notif.is.null,last_horoscope_notif.neq.${today}`).select("last_horoscope_notif");
+    if (claimed?.length) {
+      profile.last_horoscope_notif = today;
+      await notify(uid, "horoscope", `Aaj ka rashifal: ${profile.chart.rashi}`, `${fmtD(today)} ke liye aapka ${profile.chart.rashi} rashifal taiyaar hai. Love, career aur paise ka haal dekhiye.`, "#/horoscope");
+    }
+  }
+  // Notify-me requests whose astrologer is free again.
+  const busy = (busyRows || []).map((r: any) => r.id);
+  const { data: waits } = await admin.from("astro_notify_requests").select("astrologer_id").eq("user_id", uid).is("notified_at", null);
+  for (const w of (waits || []) as any[]) {
+    if (busy.includes(w.astrologer_id)) continue;
+    const { data: upd } = await admin.from("astro_notify_requests").update({ notified_at: new Date().toISOString() })
+      .eq("user_id", uid).eq("astrologer_id", w.astrologer_id).is("notified_at", null).select("astrologer_id");
+    if (upd?.length) {
+      const { data: a } = await admin.from("astro_astrologers").select("first_name").eq("id", w.astrologer_id).single();
+      await notify(uid, "astro_free", `${a?.first_name || "Astrologer"} ab free hain`, "Aap jinka intezaar kar rahe the, woh ab chat ke liye available hain.", `#/astro/${w.astrologer_id}`);
+    }
+  }
+  await autoResolveTickets(uid);
   let session = null;
-  if (live?.[0]) session = await rpc("astro_tick", { p_session: live[0].id, p_user: uid, p_end: false });
-  return { profile, wallet, session, ai_live: !!ai, payments: RZP_ID ? "razorpay_test" : "test", pricing: { rate: 20, tarot: TAROT_PRICE, pass: PASS_PRICE, packs: PACKS } };
+  if (live?.[0]) session = await maybeCliffhanger(uid, await rpc("astro_tick", { p_session: live[0].id, p_user: uid, p_end: false }));
+  return {
+    profile, wallet, session, ai_live: !!ai, payments: RZP_ID ? "razorpay_test" : "test",
+    pricing: { rate: RATE, tarot: TAROT_PRICE, pass: PASS_PRICE, packs: PACKS, custom_min: CUSTOM_MIN, custom_max: CUSTOM_MAX, first_recharge_bonus: FIRST_BONUS },
+    unread: await unreadCount(uid), first_recharge_eligible: (paidRecharges || 0) === 0, busy,
+  };
 };
 
 H["profile.save"] = async ({ req, body }) => {
@@ -205,11 +450,13 @@ H["profile.save"] = async ({ req, body }) => {
   const place = String(body.place || "").trim().slice(0, 60);
   if (!name) fail(400, "name_required");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dob) || new Date(dob) > new Date() || new Date(dob) < new Date("1920-01-01")) fail(400, "dob_invalid");
+  if (new Date(dob) > new Date(Date.now() - 13 * 365.25 * 864e5)) fail(400, "too_young");
   if (!tobUnknown && !tob) fail(400, "tob_required");
   if (!place) fail(400, "place_required");
-  const interests = Array.isArray(body.interests) ? body.interests.map(String).slice(0, 8) : [];
+  const interests = Array.isArray(body.interests) ? body.interests.map((x: unknown) => String(x).slice(0, 40)).slice(0, 8) : [];
+  const current = await getProfile(uid);
   const chart = computeChart(dob, tob, place);
-  const row = { name, gender, dob, tob, tob_unknown: tobUnknown, place, interests, chart, lat: chart.lat, lon: chart.lon, updated_at: new Date().toISOString(), fast_timers: !!body.fast_timers };
+  const row = { ...parseSettings(body, current), name, gender, dob, tob, tob_unknown: tobUnknown, place, interests, chart, lat: chart.lat, lon: chart.lon, updated_at: new Date().toISOString() };
   const { data, error } = await admin.from("astro_profiles").update(row).eq("user_id", uid).select().single();
   if (error) fail(500, "db_error", { detail: error.message });
   return { profile: data };
@@ -217,8 +464,89 @@ H["profile.save"] = async ({ req, body }) => {
 
 H["settings.save"] = async ({ req, body }) => {
   const uid = await requireUser(req);
-  const { data } = await admin.from("astro_profiles").update({ fast_timers: !!body.fast_timers }).eq("user_id", uid).select().single();
+  const current = await getProfile(uid);
+  const row = parseSettings(body, current);
+  if (!Object.keys(row).length) return { profile: current };
+  const { data, error } = await admin.from("astro_profiles").update({ ...row, updated_at: new Date().toISOString() }).eq("user_id", uid).select().single();
+  if (error) fail(500, "db_error", { detail: error.message });
   return { profile: data };
+};
+
+H["fav.toggle"] = async ({ req, body }) => {
+  const uid = await requireUser(req);
+  const id = String(body.astrologer_id || "");
+  const { data: a } = await admin.from("astro_astrologers").select("id").eq("id", id).eq("active", true).maybeSingle();
+  if (!a) fail(400, "unknown_astrologer");
+  const cur = await getProfile(uid);
+  const favs: string[] = cur?.favs || [];
+  const next = favs.includes(id) ? favs.filter(x => x !== id) : [...favs, id];
+  await admin.from("astro_profiles").update({ favs: next }).eq("user_id", uid);
+  return { favs: next };
+};
+
+H["chat.clear_history"] = async ({ req }) => {
+  const uid = await requireUser(req);
+  const { data: ended } = await admin.from("astro_sessions").select("id").eq("user_id", uid).eq("status", "ended");
+  const ids = (ended || []).map((s: any) => s.id);
+  for (let i = 0; i < ids.length; i += 200) {
+    const { error } = await admin.from("astro_messages").delete().eq("user_id", uid).in("session_id", ids.slice(i, i + 200));
+    if (error) fail(500, "db_error", { detail: error.message });
+  }
+  return { ok: true };
+};
+
+H["account.delete"] = async ({ req }) => {
+  const uid = await requireUser(req);
+  const { data: live } = await admin.from("astro_sessions").select("id").eq("user_id", uid).neq("status", "ended");
+  for (const s of (live || []) as any[]) await rpc("astro_tick", { p_session: s.id, p_user: uid, p_end: true });
+  const cur = await getProfile(uid);
+  const deletedAt = cur?.deleted_at || new Date().toISOString();
+  await admin.from("astro_profiles").update({ deleted_at: deletedAt }).eq("user_id", uid);
+  return { ok: true, delete_after: new Date(new Date(deletedAt).getTime() + 7 * 864e5).toISOString() };
+};
+
+// ---------- onboarding: first reading ----------
+H["reading.first"] = async ({ req }) => {
+  const uid = await requireUser(req);
+  const [p, { data: w }] = await Promise.all([getProfile(uid), admin.from("astro_wallets").select("trial_used").eq("user_id", uid).single()]);
+  if (!p?.chart || !p.dob) fail(400, "profile_required");
+  const trial = { trial_seconds: p.fast_timers ? 30 : 120, trial_used: !!w?.trial_used };
+  if (p.first_reading) return { ...p.first_reading, ...trial };
+
+  const chart = p.chart.planets ? p.chart : chartFor(p);
+  const interests: string[] = p.interests || [];
+  const area = interests.length ? areaOf(interests[0]) : "Career";
+  const { data: astros } = await admin.from("astro_astrologers").select("id,first_name,areas,busy,sort").eq("active", true).order("sort");
+  const list = (astros || []) as any[];
+  const match = list.find(a => !a.busy && (a.areas || []).some((x: string) => interests.includes(x)))
+    || list.find(a => !a.busy && (a.areas || []).some((x: string) => areaOf(x) === area))
+    || list.find(a => a.id === "komal") || list[0];
+  const seed = seedOf(p.dob + (p.name || ""));
+  const today = istDate();
+  const from = addDays(today, 20 + (seed % 25)), to = addDays(from, 35 + (seed % 21));
+  const [house, meaning] = AREA_HOUSE[area] || AREA_HOUSE.General;
+  const juS = Math.floor(siderealAt("Ju", Date.now()) / 30), juH = ((juS - chart.lagS + 12) % 12) + 1;
+  const reason = `Abhi ${chart.cur} ki mahadasha chal rahi hai, aur Guru (Jupiter) ${RASHI[juS]} mein gochar karte hue aapke ${ordN(juH)} house se ${ordN(house)} house (${meaning}) ko support kar raha hai.`;
+  const name = (p.name || "").split(" ")[0] || "Aap";
+  let text = `${name}, ${fmtD(from)} se ${fmtD(to)} ke beech ${AREA_LINE[area] || AREA_LINE.General}`;
+  const lateMs = Date.parse(to) + (60 + (seed % 60)) * 864e5;
+  const satH = ((Math.floor(siderealAt("Sa", lateMs) / 30) - chart.lagS + 12) % 12) + 1;
+  let cliffhanger = `Lekin aapki kundli mein ek aur yog bhi hai jo isse bhi bada hai: ${MONTHS[new Date(lateMs).getMonth()]} ${new Date(lateMs).getFullYear()} ke aas paas Shani aapke ${ordN(satH)} house ko activate karega, aur us waqt ek aisa faisla saamne aayega jo agle kai saalon ki disha tay karega. Kya karna hai aur kab, yeh ${match?.first_name || "astrologer"} se chat mein poochiye.`;
+  try {
+    const raw = await claude(
+      `You write the very first personalised astrology insight in the Zo Astro app, in warm Hinglish. Respond with only a JSON object with keys "text" (2 sentences, must mention the exact dates given) and "cliffhanger" (2 sentences teasing a bigger upcoming yog without revealing it, ending by inviting the user to ask ${match?.first_name || "the astrologer"} in chat). No fear, no paid remedies, no markdown.`,
+      [{ role: "user", content: `${brief(p, "")}\nArea: ${area}. Window: ${fmtD(from)} to ${fmtD(to)}. Reason: ${reason}` }], 500);
+    const j = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
+    if (typeof j.text === "string" && j.text.length > 20) text = j.text.slice(0, 600);
+    if (typeof j.cliffhanger === "string" && j.cliffhanger.length > 20) cliffhanger = j.cliffhanger.slice(0, 600);
+  } catch (e) { if (ai) console.error("first_reading_ai", e); }
+
+  const insight = { area, window_from: from, window_to: to, text, reason };
+  const stored = { insight, cliffhanger, astrologer_id: match?.id || "komal" };
+  const { data: claimed } = await admin.from("astro_profiles").update({ first_reading: stored }).eq("user_id", uid).is("first_reading", null).select("first_reading");
+  if (!claimed?.length) { const again = await getProfile(uid); return { ...(again?.first_reading || stored), ...trial }; }
+  await savePredictions(uid, [{ area, window_from: from, window_to: to, text, astrologer_id: stored.astrologer_id, session_id: null, source: "first_reading" }]);
+  return { ...stored, ...trial };
 };
 
 async function threadContext(uid: string, astro: string) {
@@ -237,7 +565,10 @@ H["chat.start"] = async ({ req, body }) => {
   const { data: prof0 } = await admin.from("astro_profiles").select("name,chart,fast_timers").eq("user_id", uid).single();
   const prof: any = prof0;
   if (!prof?.chart) fail(400, "profile_required");
-  const st = await rpc("astro_start", { p_user: uid, p_astro: String(body.astrologer_id || ""), p_fast: !!prof.fast_timers });
+  const astroId = String(body.astrologer_id || "");
+  const { data: target } = await admin.from("astro_astrologers").select("id,busy").eq("id", astroId).eq("active", true).maybeSingle();
+  if (target?.busy) fail(409, "astrologer_busy", { alternatives: await busyAlternatives(astroId) });
+  const st = await rpc("astro_start", { p_user: uid, p_astro: astroId, p_fast: !!prof.fast_timers });
   if (st.error) fail(st.error === "need_recharge" ? 402 : 400, st.error, st);
   const { data: a } = await admin.from("astro_astrologers").select("first_name,name").eq("id", st.astrologer_id).single();
   const first = (prof.name || "").split(" ")[0];
@@ -249,7 +580,7 @@ H["chat.start"] = async ({ req, body }) => {
 
 H["chat.send"] = async ({ req, body }) => {
   const uid = await requireUser(req);
-  const text = String(body.text || "").trim().slice(0, 1000);
+  const text = String(body.text || "").trim().slice(0, 500);
   if (!text) fail(400, "empty_message");
   const st = await rpc("astro_tick", { p_session: body.session_id, p_user: uid, p_end: false });
   if (st.error) fail(404, st.error);
@@ -268,11 +599,11 @@ H["chat.send"] = async ({ req, body }) => {
   try { reply = await claude(persona(a, profile, preds), msgs, 800); }
   catch (e: any) {
     live = false; why = e?.message || String(e);
-    console.error("ai_error", why);
+    if (ai) console.error("ai_error", why);
     reply = offlineReply(text, a, profile);
   }
   await admin.from("astro_messages").insert({ session_id: st.session_id, user_id: uid, astrologer_id: st.astrologer_id, role: "assistant", content: reply, meta: live ? { model: MODEL } : { offline: true, reason: why.slice(0, 120) } });
-  const st2 = await rpc("astro_tick", { p_session: st.session_id, p_user: uid, p_end: false });
+  const st2 = await maybeCliffhanger(uid, await rpc("astro_tick", { p_session: st.session_id, p_user: uid, p_end: false }));
   return { state: st2, reply, live };
 };
 
@@ -280,7 +611,7 @@ H["chat.tick"] = async ({ req, body }) => {
   const uid = await requireUser(req);
   const st = await rpc("astro_tick", { p_session: body.session_id, p_user: uid, p_end: false });
   if (st.error) fail(404, st.error);
-  return { state: st };
+  return { state: await maybeCliffhanger(uid, st) };
 };
 H["chat.continue"] = async ({ req, body }) => {
   const uid = await requireUser(req);
@@ -288,24 +619,132 @@ H["chat.continue"] = async ({ req, body }) => {
   if (st.error) fail(st.error === "need_recharge" ? 402 : 400, st.error, st);
   return { state: st };
 };
+
+// Pull dated predictions out of a session's assistant messages (AI when available, regex otherwise).
+async function extractPredictions(uid: string, sessionId: string, astroId: string) {
+  const { data: msgs } = await admin.from("astro_messages").select("role,content,meta").eq("session_id", sessionId).eq("user_id", uid).neq("role", "system").order("id");
+  const found: PredIn[] = [];
+  const seen = new Set<string>();
+  const add = (p: PredIn) => { const k = p.window_from + p.window_to; if (seen.has(k) || found.length >= 3) return; seen.add(k); found.push(p); };
+  const assistant = (msgs || []).filter((m: any) => m.role === "assistant" && !m.meta?.greeting && !m.meta?.cliffhanger);
+  if (!assistant.length) return found;
+  if (ai) {
+    try {
+      const raw = await claude(
+        `Extract concrete dated predictions made by the astrologer in this chat. Respond with only a JSON array (max 3) of objects {"area": one of Marriage, Love, Career, Business, Money, Foreign settlement, Studies, Health, Family, General; "window_from": "YYYY-MM-DD"; "window_to": "YYYY-MM-DD"; "text": the prediction in one short sentence in the astrologer's words}. Return [] if none.`,
+        [{ role: "user", content: (msgs || []).map((m: any) => `${m.role === "user" ? "User" : "Astrologer"}: ${m.content}`).join("\n").slice(-8000) }], 600);
+      const arr = JSON.parse(raw.slice(raw.indexOf("["), raw.lastIndexOf("]") + 1));
+      for (const x of Array.isArray(arr) ? arr : []) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(x?.window_from) || !/^\d{4}-\d{2}-\d{2}$/.test(x?.window_to) || x.window_to < x.window_from) continue;
+        add({ area: AREA_HOUSE[x.area] ? x.area : "General", window_from: x.window_from, window_to: x.window_to, text: String(x.text || "").slice(0, 400), astrologer_id: astroId, session_id: sessionId, source: "chat" });
+      }
+      if (found.length) return found;
+    } catch (e) { console.error("pred_ai", e); }
+  }
+  let lastUser = "";
+  for (const m of (msgs || []) as any[]) {
+    if (m.role === "user") { lastUser = m.content; continue; }
+    if (m.meta?.greeting || m.meta?.cliffhanger) continue;
+    for (const w of parseWindows(m.content)) {
+      const area = areaOf(lastUser) !== "General" ? areaOf(lastUser) : areaOf(m.content);
+      add({ area, window_from: w.from, window_to: w.to, text: sentenceWith(m.content, w.match).slice(0, 400), astrologer_id: astroId, session_id: sessionId, source: "chat" });
+    }
+  }
+  return found;
+}
+
 H["chat.end"] = async ({ req, body }) => {
   const uid = await requireUser(req);
   const st = await rpc("astro_tick", { p_session: body.session_id, p_user: uid, p_end: true });
   if (st.error) fail(404, st.error);
-  return { state: st };
+  const { data: s } = await admin.from("astro_sessions").select("*").eq("id", st.session_id).eq("user_id", uid).single();
+  const ended = s?.ended_at ? new Date(s.ended_at).getTime() : Date.now();
+  const duration_s = Math.max(0, Math.round((ended - new Date(s!.started_at).getTime()) / 1000));
+  const free_s = Math.min(s!.trial_seconds || 0, duration_s);
+  let { data: preds } = await admin.from("astro_predictions").select(PRED_COLS).eq("user_id", uid).eq("session_id", st.session_id).order("window_from");
+  if (!preds?.length) preds = await savePredictions(uid, await extractPredictions(uid, st.session_id, st.astrologer_id));
+  const { data: next } = await admin.from("astro_predictions").select("window_from").eq("user_id", uid).is("outcome", null)
+    .gte("window_from", istDate()).order("window_from").limit(1);
+  return { state: st, summary: { duration_s, free_s, amount: s!.amount_billed, predictions: preds || [], next_followup: next?.[0]?.window_from || null } };
 };
+
+const RATE_TAGS = ["Accurate", "Caring", "Too generic", "Contradicted", "Wrong answer"];
 H["chat.rate"] = async ({ req, body }) => {
   const uid = await requireUser(req);
-  const r = Math.max(1, Math.min(5, Number(body.rating) || 5));
-  await admin.from("astro_sessions").update({ rating: r }).eq("id", body.session_id).eq("user_id", uid);
+  if (!isUuid(body.session_id)) fail(400, "invalid_id");
+  const r = Math.max(1, Math.min(5, Math.round(Number(body.rating)) || 5));
+  const tags = Array.isArray(body.tags) ? [...new Set(body.tags.map(String).filter((t: string) => RATE_TAGS.includes(t)))] : [];
+  const feedback = body.feedback ? String(body.feedback).trim().slice(0, 500) || null : null;
+  const { data, error } = await admin.from("astro_sessions").update({ rating: r, rating_tags: tags, feedback }).eq("id", body.session_id).eq("user_id", uid).select("id");
+  if (error) fail(500, "db_error", { detail: error.message });
+  if (!data?.length) fail(404, "not_found");
   return { ok: true };
 };
 
+const TICKET_COLS = "id,type,description,status,created_at,reply,tx_id,message_id,resolved_at";
+H["chat.report"] = async ({ req, body }) => {
+  const uid = await requireUser(req);
+  const mid = Number(body.message_id);
+  if (!Number.isInteger(mid)) fail(400, "invalid_message");
+  const { data: m } = await admin.from("astro_messages").select("id,content,astrologer_id,role").eq("id", mid).eq("user_id", uid).maybeSingle();
+  if (!m || m.role !== "assistant") fail(404, "not_found");
+  const reason = String(body.reason || "").trim().slice(0, 300) || "Not specified";
+  const description = `Reported message from ${m!.astrologer_id}: "${String(m!.content).slice(0, 400)}"\nReason: ${reason}`;
+  const { data: ticket, error } = await admin.from("astro_tickets").insert({ user_id: uid, type: "Report message", description, message_id: mid }).select(TICKET_COLS).single();
+  if (error) fail(500, "db_error", { detail: error.message });
+  return { ticket };
+};
+
+H["notify.busy"] = async ({ req, body }) => {
+  const uid = await requireUser(req);
+  const id = String(body.astrologer_id || "");
+  const { data: a } = await admin.from("astro_astrologers").select("id").eq("id", id).eq("active", true).maybeSingle();
+  if (!a) fail(400, "unknown_astrologer");
+  const { error } = await admin.from("astro_notify_requests").upsert({ user_id: uid, astrologer_id: id, created_at: new Date().toISOString(), notified_at: null });
+  if (error) fail(500, "db_error", { detail: error.message });
+  return { ok: true };
+};
+
+// ---------- predictions ----------
+H["predictions.list"] = async ({ req }) => {
+  const uid = await requireUser(req);
+  const { data } = await admin.from("astro_predictions").select(PRED_COLS).eq("user_id", uid).order("window_from").limit(200);
+  return { predictions: data || [] };
+};
+H["predictions.mark"] = async ({ req, body }) => {
+  const uid = await requireUser(req);
+  if (!isUuid(body.id)) fail(400, "invalid_id");
+  const outcome = body.outcome == null ? null : String(body.outcome);
+  if (outcome !== null && !["happened", "not_happened"].includes(outcome)) fail(400, "invalid_outcome");
+  const { data } = await admin.from("astro_predictions").update({ outcome }).eq("id", body.id).eq("user_id", uid).select(PRED_COLS);
+  if (!data?.length) fail(404, "not_found");
+  return { prediction: data![0] };
+};
+
+// ---------- notifications ----------
+H["notif.list"] = async ({ req }) => {
+  const uid = await requireUser(req);
+  await autoResolveTickets(uid);
+  const { data } = await admin.from("astro_notifications").select("id,kind,title,body,link,created_at,read").eq("user_id", uid)
+    .gte("created_at", new Date(Date.now() - 30 * 864e5).toISOString()).order("created_at", { ascending: false }).limit(100);
+  return { items: data || [] };
+};
+H["notif.read"] = async ({ req, body }) => {
+  const uid = await requireUser(req);
+  let q = admin.from("astro_notifications").update({ read: true }).eq("user_id", uid).eq("read", false);
+  if (body.id != null) { if (!isUuid(body.id)) fail(400, "invalid_id"); q = q.eq("id", body.id); }
+  const { error } = await q;
+  if (error) fail(500, "db_error", { detail: error.message });
+  return { unread: await unreadCount(uid) };
+};
+
+// ---------- payments ----------
 H["pay.create"] = async ({ req, body }) => {
   const uid = await requireUser(req);
   const purpose = body.purpose === "pass" ? "pass" : "recharge";
   const amount = purpose === "pass" ? PASS_PRICE : Number(body.amount);
-  if (purpose === "recharge" && !PACKS.includes(amount)) fail(400, "invalid_amount");
+  if (purpose === "recharge" && !(Number.isInteger(amount) && (PACKS.includes(amount) || (amount >= CUSTOM_MIN && amount <= CUSTOM_MAX))))
+    fail(400, "invalid_amount", { min: CUSTOM_MIN, max: CUSTOM_MAX });
   const { data: p, error } = await admin.from("astro_payments").insert({ user_id: uid, purpose, amount, provider: RZP_ID ? "razorpay" : "test" }).select().single();
   if (error) fail(500, "db_error", { detail: error.message });
   if (!RZP_ID) return { payment_id: p.id, provider: "test", amount, purpose };
@@ -326,6 +765,13 @@ H["pay.confirm"] = async ({ req, body }) => {
   if (!p) fail(404, "not_found");
   let ok = false, reason: string | null = null, providerPayment: string | null = null;
   if (p.provider === "test") {
+    if (body.outcome === "pending") {
+      // Demo of S27: bank has not confirmed yet. pay.status settles it as success after ~8 s.
+      await admin.from("astro_payments").update({ status: "pending", pending_at: new Date().toISOString() }).eq("id", p.id).eq("status", "created");
+      const { data: w } = await admin.from("astro_wallets").select("balance").eq("user_id", uid).single();
+      const { data: cur } = await admin.from("astro_payments").select("status").eq("id", p.id).single();
+      return { status: cur?.status || "pending", payment_id: p.id, balance: w?.balance ?? 0, bonus: 0, txn_id: null };
+    }
     ok = body.outcome === "success";
     reason = ok ? null : String(body.reason || "Bank declined (test)").slice(0, 80);
     providerPayment = ok ? "test_" + randHex(6) : null;
@@ -337,24 +783,87 @@ H["pay.confirm"] = async ({ req, body }) => {
   } else {
     reason = String(body.reason || "Payment cancelled").slice(0, 80);
   }
-  const res = await rpc("astro_settle_payment", { p_payment: p.id, p_user: uid, p_ok: ok, p_reason: reason, p_provider_payment: providerPayment });
-  return res;
+  return await rpc("astro_settle_payment", { p_payment: p.id, p_user: uid, p_ok: ok, p_reason: reason, p_provider_payment: providerPayment });
 };
 
+H["pay.status"] = async ({ req, body }) => {
+  const uid = await requireUser(req);
+  if (!isUuid(body.payment_id)) fail(400, "invalid_id");
+  const { data: p } = await admin.from("astro_payments").select("*").eq("id", body.payment_id).eq("user_id", uid).maybeSingle();
+  if (!p) fail(404, "not_found");
+  if (p.status === "pending" && p.provider === "test" && Date.now() - new Date(p.pending_at || p.created_at).getTime() >= 8000) {
+    return { payment_id: p.id, ...(await rpc("astro_settle_payment", { p_payment: p.id, p_user: uid, p_ok: true, p_reason: null, p_provider_payment: "test_" + randHex(6) })) };
+  }
+  if (p.status === "paid" || p.status === "failed") {
+    return { payment_id: p.id, ...(await rpc("astro_settle_payment", { p_payment: p.id, p_user: uid, p_ok: false, p_reason: null, p_provider_payment: null })) };
+  }
+  return { payment_id: p.id, status: p.status };
+};
+
+H["wallet.tx"] = async ({ req, body }) => {
+  const uid = await requireUser(req);
+  if (!isUuid(body.id)) fail(400, "invalid_id");
+  const { data: tx } = await admin.from("astro_transactions").select("*").eq("id", body.id).eq("user_id", uid).maybeSingle();
+  if (!tx) fail(404, "not_found");
+  let payment = null;
+  if (tx.ref_id && ["recharge", "pass", "bonus"].includes(tx.kind)) {
+    const { data } = await admin.from("astro_payments").select("id,purpose,amount,status,provider,provider_order_id,provider_payment_id,failure_reason,bonus,created_at,settled_at").eq("id", tx.ref_id).eq("user_id", uid).maybeSingle();
+    payment = data;
+  }
+  return { tx, payment };
+};
+
+// ---------- support ----------
+H["ticket.create"] = async ({ req, body }) => {
+  const uid = await requireUser(req);
+  const type = String(body.type || "Other").trim().slice(0, 40) || "Other";
+  const description = String(body.description || "").trim().slice(0, 1000);
+  if (!description) fail(400, "description_required");
+  let tx_id: string | null = null, message_id: number | null = null;
+  if (body.tx_id) {
+    if (!isUuid(body.tx_id)) fail(400, "invalid_tx");
+    const { data } = await admin.from("astro_transactions").select("id").eq("id", body.tx_id).eq("user_id", uid).maybeSingle();
+    if (!data) fail(400, "invalid_tx");
+    tx_id = body.tx_id;
+  }
+  if (body.message_id != null && body.message_id !== "") {
+    const mid = Number(body.message_id);
+    const { data } = Number.isInteger(mid) ? await admin.from("astro_messages").select("id").eq("id", mid).eq("user_id", uid).maybeSingle() : { data: null };
+    if (!data) fail(400, "invalid_message");
+    message_id = mid;
+  }
+  const { data: ticket, error } = await admin.from("astro_tickets").insert({ user_id: uid, type, description, tx_id, message_id }).select(TICKET_COLS).single();
+  if (error) fail(500, "db_error", { detail: error.message });
+  return { ticket };
+};
+H["ticket.list"] = async ({ req }) => {
+  const uid = await requireUser(req);
+  await autoResolveTickets(uid);
+  const { data } = await admin.from("astro_tickets").select(TICKET_COLS).eq("user_id", uid).order("created_at", { ascending: false }).limit(50);
+  return { tickets: data || [] };
+};
+
+// ---------- tarot ----------
 const MAJOR = ["The Fool", "The Magician", "The High Priestess", "The Empress", "The Emperor", "The Hierophant", "The Lovers", "The Chariot", "Strength", "The Hermit", "Wheel of Fortune", "Justice", "The Hanged Man", "Death", "Temperance", "The Devil", "The Tower", "The Star", "The Moon", "The Sun", "Judgement", "The World"];
 const SUITS = ["Wands", "Cups", "Swords", "Pentacles"], RANKS = ["Ace", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Page", "Knight", "Queen", "King"];
 const DECK = [...MAJOR, ...SUITS.flatMap(s => RANKS.map(r => `${r} of ${s}`))];
+const SUIT_HINT: Record<string, string> = {
+  Cups: "dil aur emotions", Wands: "josh aur naye kadam", Swords: "soch aur faisle", Pentacles: "paisa aur stability",
+};
+const cardHint = (name: string) => SUIT_HINT[Object.keys(SUIT_HINT).find(s => name.endsWith(s)) || ""] || "bada badlav aur seekh";
 
 H["tarot.draw"] = async ({ req, body }) => {
   const uid = await requireUser(req);
   const topic = String(body.topic || "General").slice(0, 30);
   const question = String(body.question || "").trim().slice(0, 300);
+  const picks = Array.isArray(body.picks) ? [...new Set(body.picks.map(Number).filter((n: number) => Number.isInteger(n) && n >= 0 && n <= 5))].slice(0, 3) as number[] : [];
+  if (Array.isArray(body.picks) && picks.length !== 3) fail(400, "invalid_picks");
   const can = await rpc("astro_tarot_charge", { p_user: uid, p_price: TAROT_PRICE, p_commit: false });
   if (!can.ok) fail(402, "need_recharge", can);
   const pick = new Set<number>();
   while (pick.size < 3) pick.add(crypto.getRandomValues(new Uint32Array(1))[0] % DECK.length);
   const pos = ["Past", "Present", "Future"];
-  const cards = [...pick].map((i, k) => ({ name: DECK[i], position: pos[k], reversed: crypto.getRandomValues(new Uint8Array(1))[0] < 64 }));
+  const cards = [...pick].map((i, k) => ({ name: DECK[i], position: pos[k], reversed: crypto.getRandomValues(new Uint8Array(1))[0] < 64, ...(picks.length ? { pick: picks[k] } : {}) }));
   const { data: profile } = await admin.from("astro_profiles").select("name").eq("user_id", uid).single();
   let reading: string;
   let live = true;
@@ -365,38 +874,123 @@ H["tarot.draw"] = async ({ req, body }) => {
       900,
     );
   } catch (e) {
-    live = false; console.error("tarot_ai", e);
+    live = false; if (ai) console.error("tarot_ai", e);
     reading = cards.map(c => `${c.name} (${c.position}): ${c.position === "Future" ? "aage ka raasta khul raha hai, bas ek kadam aapko uthana hai." : c.position === "Present" ? "abhi aap ek decision ke beech mein ho, dil ki suno." : "jo beet gaya usne aapko mazboot banaya hai."}`).join("\n\n") + "\n\nCards keh rahe hain: dhairya rakho, sahi samay paas hai.";
   }
   const charged = await rpc("astro_tarot_charge", { p_user: uid, p_price: TAROT_PRICE, p_commit: true });
   if (!charged.ok) fail(402, "need_recharge", charged);
-  const { data: row } = await admin.from("astro_tarot").insert({ user_id: uid, topic, question, cards, reading, paid_via: charged.via, price: charged.price }).select().single();
-  return { reading: row, charged, live };
+  const { data: row } = await admin.from("astro_tarot").insert({ user_id: uid, topic, question, cards, reading, paid_via: charged.via, price: charged.price, picks }).select().single();
+  return { reading: row, charged, live, followup_until: null };
 };
+
+H["tarot.ask"] = async ({ req, body }) => {
+  const uid = await requireUser(req);
+  const text = String(body.text || "").trim().slice(0, 300);
+  if (!text) fail(400, "empty_message");
+  if (!isUuid(body.reading_id)) fail(400, "invalid_id");
+  const { data: r } = await admin.from("astro_tarot").select("*").eq("id", body.reading_id).eq("user_id", uid).maybeSingle();
+  if (!r) fail(404, "not_found");
+  const { data: prof } = await admin.from("astro_profiles").select("name,fast_timers,reply_language").eq("user_id", uid).single();
+  // 10-minute free window from the first follow-up (2 minutes with fast demo timers).
+  const windowMs = (prof?.fast_timers ? 2 : 10) * 60e3;
+  let until: string = r.followup_until, charged: any = null;
+  if (!until) until = new Date(Date.now() + windowMs).toISOString();
+  else if (Date.now() >= new Date(until).getTime()) {
+    const c = await rpc("astro_tarot_followup_charge", { p_user: uid, p_price: TAROT_PRICE });
+    if (!c.ok) fail(402, "need_recharge", c);
+    charged = { via: c.via, price: c.price };
+  }
+  const cards = (r.cards || []) as any[];
+  const prior = ((r.followups || []) as any[]).slice(-8);
+  let reply: string, live = true;
+  try {
+    const msgs: { role: "user" | "assistant"; content: string }[] = [];
+    for (const m of prior) msgs.push({ role: m.role === "user" ? "user" : "assistant", content: String(m.text) });
+    msgs.push({ role: "user", content: text });
+    while (msgs.length && msgs[0].role !== "user") msgs.shift();
+    reply = await claude(
+      `You are Tarot Rhea in the Zo Astro app, a casual, friendly young tarot reader. The user is asking a follow-up about their 3-card reading. Cards: ${cards.map(c => `${c.position}: ${c.name}${c.reversed ? " (reversed)" : ""}`).join("; ")}. Topic: ${r.topic}. Original question: ${r.question || "none"}. Earlier reading: ${String(r.reading).slice(0, 1200)}
+${langRule(prof)} Answer in 2 to 3 short sentences, tied to a specific card. No markdown, no emoji, no fear-selling, no paid remedies, no predictions of death or illness.`,
+      msgs, 400);
+  } catch (e) {
+    live = false; if (ai) console.error("tarot_ask_ai", e);
+    const c = cards.length ? cards[seedOf(text) % cards.length] : { name: "The Star", position: "Future" };
+    const area = areaOf(text);
+    const lead = area === "General" ? "Is sawaal par" : `${area} ke baare mein`;
+    reply = `${lead}, ${c.name} (${c.position}) sabse zyada bol raha hai, yeh card ${cardHint(c.name)} ka hai. ${c.reversed ? "Ulta aaya hai, matlab abhi thoda ruk kar sochna behtar hai, jaldi mat karo." : "Seedha aaya hai, matlab energy aapke saath hai, bas pehla kadam uthao."} Agle kuch hafton mein ${(prof?.name || "").split(" ")[0] || "aapko"} clarity milegi, dil ki suno par dimaag saath rakho.`;
+  }
+  const at = new Date().toISOString();
+  const followups = [...((r.followups || []) as any[]), { role: "user", text, at }, { role: "assistant", text: reply, at, charged, live }];
+  await admin.from("astro_tarot").update({ followups, followup_until: until }).eq("id", r.id).eq("user_id", uid);
+  return { reply, charged, followup_until: until };
+};
+
+H["tarot.list"] = async ({ req }) => {
+  const uid = await requireUser(req);
+  const { data } = await admin.from("astro_tarot").select("*").eq("user_id", uid).order("created_at", { ascending: false }).limit(20);
+  return { readings: data || [] };
+};
+
+// ---------- horoscope ----------
+const H_TEXT = [
+  "din santulit rahega aur dheere dheere cheezein aapke paksh mein aayengi.",
+  "naye mauke saamne aayenge, bas unhe pehchanne ki der hai.",
+  "mann thoda bhatak sakta hai, par dopahar ke baad focus wapas aayega.",
+  "puraane kaam poore karne ka achha samay hai, rukawatein hatengi.",
+  "logon se milna-julna faydemand rahega, koi achhi khabar mil sakti hai.",
+  "khud par bharosa rakhiye, aapki mehnat log notice karenge.",
+];
+const H_LOVE = ["Rishton mein mithaas badhegi.", "Partner ke saath khul kar baat kijiye, galatfehmi door hogi.", "Kisi purane dost se mulaqat dil khush karegi.", "Single hain toh nayi pehchaan ban sakti hai."];
+const H_CAREER = ["Ruka hua kaam aage badhega.", "Senior aapke idea ko pasand karenge.", "Naye project ki baat chal sakti hai.", "Aaj details par dhyan dena faydemand rahega."];
+const H_MONEY = ["Kharch soch samajh kar karein.", "Ruka hua paisa wapas aa sakta hai.", "Chhoti bachat aage bada sahara banegi.", "Bade faisle se pehle kisi expert se salah lein."];
+const COLORS = ["Laal", "Peela", "Hara", "Neela", "Safed", "Narangi", "Gulabi", "Baingani"];
+function offlineHoroscope(sign: number, day: string, period: "day" | "week") {
+  const n0 = seedOf(`${sign}|${day}|${period}`);
+  const pick = (a: string[], k: number) => a[(n0 >>> k) % a.length];
+  const n = (n0 % 9) + 1;
+  const sc = (k: number) => 2 + ((n0 >>> k) % 4);
+  const who = `${RASHI[sign]} rashi walon ke liye`;
+  const text = period === "week"
+    ? `Is hafte ${who} ${pick(H_TEXT, 1)} Hafte ke beech mein ${pick(H_TEXT, 3)} Weekend parivaar aur aaram ke liye achha rahega.`
+    : `Aaj ${who} ${pick(H_TEXT, 1)} ${pick(H_TEXT, 4).charAt(0).toUpperCase() + pick(H_TEXT, 4).slice(1)} Parivaar ke saath samay bitayein.`;
+  return {
+    text, love: pick(H_LOVE, 2), career: pick(H_CAREER, 5), money: pick(H_MONEY, 6),
+    lucky_color: COLORS[n % COLORS.length], lucky_number: n, lucky_time: `${(n % 5) + 2}:00 PM to ${(n % 5) + 3}:30 PM`,
+    scores: { love: sc(7), career: sc(9), money: sc(11), health: sc(13) }, live: false,
+  };
+}
 
 H["horoscope"] = async ({ req, body }) => {
   await requireUser(req);
   const sign = Math.max(0, Math.min(11, Number(body.sign) || 0));
-  const day = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10); // IST date
-  const { data: cached } = await admin.from("astro_horoscopes").select("body").eq("sign", sign).eq("day", day).maybeSingle();
-  if (cached) return { sign, day, ...cached.body };
+  const period = ["today", "tomorrow", "week"].includes(body.period) ? body.period as string : "today";
+  const today = istDate();
+  let day = today, key: "day" | "week" = "day", range: string | null = null;
+  if (period === "tomorrow") day = addDays(today, 1);
+  if (period === "week") {
+    const dow = (new Date(today + "T00:00:00Z").getUTCDay() + 6) % 7; // Monday = 0
+    day = addDays(today, -dow); key = "week";
+    const end = addDays(day, 6);
+    range = `${Number(day.slice(8, 10))} ${MONTHS[Number(day.slice(5, 7)) - 1]} - ${Number(end.slice(8, 10))} ${MONTHS[Number(end.slice(5, 7)) - 1]}`;
+  }
+  const extra = { sign, day, period, ...(range ? { range } : {}) };
+  const { data: cached } = await admin.from("astro_horoscopes").select("body").eq("sign", sign).eq("day", day).eq("period", key).maybeSingle();
+  if (cached) return { ...cached.body, ...extra };
   let bodyJ: any;
   try {
     const raw = await claude(
-      `You write daily Vedic horoscopes for the Zo Astro app in warm Hinglish. Respond with only a JSON object, no prose, with keys: "text" (3 sentences for the day), "love" (1 sentence), "career" (1 sentence), "money" (1 sentence), "lucky_color" (one colour word), "lucky_number" (integer 1-9), "lucky_time" (like "4:00 PM to 5:30 PM"), "scores" (object with love, career, money, health integers 1-5). No fear, no disasters, no paid remedies.`,
-      [{ role: "user", content: `Sign: ${RASHI[sign]} (${RASHI_EN[sign]}) moon sign. Date: ${day}.` }],
+      `You write ${key === "week" ? "weekly" : "daily"} Vedic horoscopes for the Zo Astro app in warm Hinglish. Respond with only a JSON object, no prose, with keys: "text" (3 sentences for the ${key === "week" ? "week" : "day"}), "love" (1 sentence), "career" (1 sentence), "money" (1 sentence), "lucky_color" (one colour word), "lucky_number" (integer 1-9), "lucky_time" (like "4:00 PM to 5:30 PM"), "scores" (object with love, career, money, health integers 1-5). No fear, no disasters, no paid remedies.`,
+      [{ role: "user", content: `Sign: ${RASHI[sign]} (${RASHI_EN[sign]}) moon sign. ${key === "week" ? `Week starting ${day}` : `Date: ${day}`}.` }],
       700,
     );
     bodyJ = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
     bodyJ.live = true;
-    await admin.from("astro_horoscopes").upsert({ sign, day, body: bodyJ });
+    await admin.from("astro_horoscopes").upsert({ sign, day, period: key, body: bodyJ });
   } catch (e) {
-    console.error("horo_ai", e);
-    const colors = ["Laal", "Peela", "Hara", "Neela", "Safed", "Narangi", "Gulabi", "Baingani"];
-    const n = (sign * 7 + Number(day.slice(-2))) % 9 + 1;
-    bodyJ = { text: `Aaj ${RASHI[sign]} rashi walon ke liye din santulit rahega. Kaam mein dhyan rakhenge toh shaam tak achhi khabar mil sakti hai. Parivaar ke saath samay bitayein.`, love: "Rishton mein mithaas badhegi.", career: "Ruka hua kaam aage badhega.", money: "Kharch soch samajh kar karein.", lucky_color: colors[n % colors.length], lucky_number: n, lucky_time: `${(n % 5) + 2}:00 PM to ${(n % 5) + 3}:30 PM`, scores: { love: 4, career: 3, money: 3, health: 4 }, live: false };
+    if (ai) console.error("horo_ai", e);
+    bodyJ = offlineHoroscope(sign, day, key);
   }
-  return { sign, day, ...bodyJ };
+  return { ...bodyJ, ...extra };
 };
 
 Deno.serve(async (req) => {
