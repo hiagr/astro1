@@ -10,6 +10,8 @@ const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 const AI_KEY = Deno.env.get("ANTHROPIC_API_KEY") || "";
 const MODEL = Deno.env.get("ASTRO_MODEL") || "claude-opus-5-5";
 const DEMO_OTP = (Deno.env.get("ASTRO_DEMO_OTP") || "true") !== "false";
+// Fixed demo code while there is no SMS provider. Set ASTRO_DEMO_OTP=false to switch to random codes (and wire SMS).
+const FIXED_OTP = Deno.env.get("ASTRO_FIXED_OTP") || "123456";
 const RZP_ID = Deno.env.get("RAZORPAY_KEY_ID") || "";
 const RZP_SECRET = Deno.env.get("RAZORPAY_KEY_SECRET") || "";
 const PEPPER = Deno.env.get("ASTRO_OTP_PEPPER") || SERVICE_KEY.slice(-16);
@@ -141,7 +143,7 @@ H["otp.request"] = async ({ body }) => {
     if (row.sent_count >= 5) fail(429, "too_many_otps", { retry_after_min: Math.ceil((3600e3 - (now - new Date(row.window_start).getTime())) / 60e3) });
     sent = row.sent_count + 1; windowStart = row.window_start;
   }
-  const code = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+  const code = DEMO_OTP ? FIXED_OTP : String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
   await admin.from("astro_otps").upsert({ phone, code_hash: await sha256(PEPPER + phone + code), expires_at: new Date(now + 5 * 60e3).toISOString(), attempts: 0, sent_count: sent, window_start: windowStart });
   // Production: send `code` through an SMS provider (MSG91 / Twilio) here instead of returning it.
   return { sent: true, expires_in: 300, ...(DEMO_OTP ? { demo_code: code } : {}) };
