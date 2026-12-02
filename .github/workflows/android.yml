@@ -98,6 +98,17 @@ jobs:
           git tag -f latest-apk
           git push -f origin refs/tags/latest-apk
 
+      - name: Remove stale assets from the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rid=$(gh api repos/${{ github.repository }}/releases/tags/latest-apk --jq .id 2>/dev/null || true)
+          if [ -n "$rid" ]; then
+            for id in $(gh api repos/${{ github.repository }}/releases/$rid/assets --jq '.[] | select(.name != "astro.apk") | .id'); do
+              gh api -X DELETE repos/${{ github.repository }}/releases/assets/$id || true
+            done
+          fi
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
