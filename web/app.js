@@ -4,6 +4,8 @@
 const CFG = window.ZO_CONFIG;
 const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'zoastro-auth' } });
 const FN = CFG.supabaseUrl + '/functions/v1/astro-api';
+// Internal call sites go through the shared kit so feature modules can replace payFlow / rechargeSheet.
+const Z = new Proxy({}, { get: (_, k) => (window.ZO && window.ZO[k]) || { payFlow, rechargeSheet }[k] });
 
 const RASHI = ['Mesh','Vrishabh','Mithun','Kark','Simha','Kanya','Tula','Vrishchik','Dhanu','Makar','Kumbh','Meen'];
 const RASHI_EN = ['Aries','Taurus','Gemini','Cancer','Leo','Virgo','Libra','Scorpio','Sagittarius','Capricorn','Aquarius','Pisces'];
@@ -13,14 +15,14 @@ const CITIES = ['Delhi','Mumbai','Bengaluru','Kolkata','Chennai','Hyderabad','Pu
 const ERR = {
   invalid_phone: 'Enter a valid 10 digit Indian mobile number.', too_many_otps: 'Too many OTP requests. Try again later.',
   otp_wrong: 'Wrong OTP. Check and try again.', otp_expired: 'OTP expired. Request a new one.', otp_locked: 'Too many wrong attempts. Request a new OTP.',
-  otp_not_requested: 'Request an OTP first.', name_required: 'Enter your name.', dob_invalid: 'Enter a valid date of birth.',
+  otp_not_requested: 'Request an OTP first.', astrologer_busy: 'This astrologer is in another chat right now.', unknown_action: 'This feature is not available yet. Please update the app.', empty_message: 'Type a message first.', name_required: 'Enter your name.', dob_invalid: 'Enter a valid date of birth.',
   tob_required: 'Enter your birth time, or tick "I don\'t know my birth time".', place_required: 'Enter your birth place.',
   need_recharge: 'Not enough balance.', not_signed_in: 'Please sign in again.', profile_required: 'Add your birth details first.',
   network: 'No connection. Check your internet and retry.', server_error: 'Something went wrong on our side. Please retry.',
 };
 
 // ---------- state ----------
-const S = { user: null, profile: null, wallet: null, astros: [], astroMap: {}, meta: {}, live: null, route: '', timers: [] };
+const S = { user: null, profile: null, wallet: null, astros: [], astroMap: {}, meta: {}, live: null, route: '', timers: [], unread: 0, favs: [], busy: [], after: null };
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const rupee = n => '₹' + Number(n || 0).toLocaleString('en-IN');
@@ -56,6 +58,12 @@ async function loadMe() {
   const me = await api('me');
   S.profile = me.profile; S.wallet = me.wallet; S.live = me.session && me.session.status !== 'ended' ? me.session : null;
   S.meta = { ai: me.ai_live, payments: me.payments, pricing: me.pricing };
+  // Newer `me` fields (may be missing on older backends).
+  S.me = me; S.meAt = Date.now();
+  S.unread = Number(me.unread) || 0;
+  S.favs = Array.isArray(me.profile?.favs) ? me.profile.favs : (S.favs || []);
+  S.busy = Array.isArray(me.busy) ? me.busy : [];
+  S.firstRecharge = !!me.first_recharge_eligible;
   return me;
 }
 async function loadAstros() {
@@ -90,6 +98,8 @@ async function render() {
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === name));
   const fn = routes[name] || routes.home;
   try { await fn(decodeURIComponent(arg || '')); } catch (e) { console.error(e); renderFatal(e); }
+  // One-shot hook for work that must run after the next screen has rendered (e.g. a sheet that render() would close).
+  const after = S.after; S.after = null; if (typeof after === 'function') { try { after(); } catch (e) { console.error(e); } }
 }
 function renderFatal(e) {
   $('#view').innerHTML = `<div class="boot"><p>${esc(errText(e))}</p><button class="btn3" id="retry">Retry</button></div>`;
@@ -264,7 +274,7 @@ routes.astro = async (id) => {
     try { const r = await api('chat.start', { astrologer_id: id }); S.live = r.state; await refreshWallet(); go('#/chat/' + id + (q ? '?q=' + encodeURIComponent(q) : '')); }
     catch (e) {
       b.disabled = false; b.textContent = label;
-      if (e.code === 'need_recharge') rechargeSheet({ need: a.rate, reason: `You need at least ${rupee(a.rate)} to chat with ${a.first_name}.`, after: () => routes.astro(id) });
+      if (e.code === 'need_recharge') Z.rechargeSheet({ need: a.rate, reason: `You need at least ${rupee(a.rate)} to chat with ${a.first_name}.`, after: () => routes.astro(id) });
       else toast(errText(e));
     }
   };
@@ -371,9 +381,9 @@ routes.chat = async (arg) => {
       ${can ? `<button class="btn" id="cont">${pass ? 'Continue with Zo Pass' : `Continue · ${rupee(st.rate)}/min`}</button>` : `<button class="btn" id="rch">Recharge wallet</button>`}
       ${!passOn() ? `<button class="btn2" id="pass">Get Zo Pass · ₹199 / 30 days</button>` : ''}
       <button class="link" id="end" style="align-self:center">End chat</button>`);
-    const cont = $('#cont', sh); if (cont) cont.onclick = async () => { cont.disabled = true; try { const r = await api('chat.continue', { session_id: st.session_id }); closeSheet(); await setState(r.state); } catch (e) { cont.disabled = false; if (e.code === 'need_recharge') { closeSheet(); rechargeSheet({ need: st.rate, after: lockSheet }); } else toast(errText(e)); } };
-    const rch = $('#rch', sh); if (rch) rch.onclick = () => { closeSheet(); rechargeSheet({ need: st.rate, after: lockSheet }); };
-    const ps = $('#pass', sh); if (ps) ps.onclick = () => { closeSheet(); payFlow('pass', 199, lockSheet); };
+    const cont = $('#cont', sh); if (cont) cont.onclick = async () => { cont.disabled = true; try { const r = await api('chat.continue', { session_id: st.session_id }); closeSheet(); await setState(r.state); } catch (e) { cont.disabled = false; if (e.code === 'need_recharge') { closeSheet(); Z.rechargeSheet({ need: st.rate, after: lockSheet }); } else toast(errText(e)); } };
+    const rch = $('#rch', sh); if (rch) rch.onclick = () => { closeSheet(); Z.rechargeSheet({ need: st.rate, after: lockSheet }); };
+    const ps = $('#pass', sh); if (ps) ps.onclick = () => { closeSheet(); Z.payFlow('pass', 199, lockSheet); };
     $('#end', sh).onclick = async () => { closeSheet(); const r = await api('chat.end', { session_id: st.session_id }); await setState(r.state); };
   }
   function showSummary(s) {
@@ -407,7 +417,7 @@ function rechargeSheet({ need = 0, reason = '', after } = {}) {
     <button class="btn" id="pay">Add ${rupee(amt)}</button>
     <p class="small" style="text-align:center">Test mode. No real money moves.</p>`);
   sh.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { amt = +b.dataset.p; sh.querySelectorAll('[data-p]').forEach(x => x.classList.toggle('on', x === b)); $('#pay', sh).textContent = 'Add ' + rupee(amt); });
-  $('#pay', sh).onclick = () => { closeSheet(); payFlow('recharge', amt, after); };
+  $('#pay', sh).onclick = () => { closeSheet(); Z.payFlow('recharge', amt, after); };
 }
 
 async function payFlow(purpose, amount, after) {
@@ -436,7 +446,7 @@ async function payFlow(purpose, amount, after) {
         sh.innerHTML = `<svg class="big-ok" viewBox="0 0 88 88" role="img" aria-label="Payment failed"><circle cx="44" cy="44" r="40" fill="#3A1218" stroke="#FF7A8A" stroke-width="3"/><path d="M30 30l28 28M58 30L30 58" stroke="#FF7A8A" stroke-width="5" stroke-linecap="round"/></svg>
           <p class="h2" style="text-align:center">Payment failed</p><p class="mut" style="text-align:center">${esc(r.reason || 'Declined')}. No money was taken and nothing was added. It is listed in your transactions.</p>
           <button class="btn" id="retry">Try again</button><button class="link" id="done" style="align-self:center">Not now</button>`;
-        $('#retry', sh).onclick = () => { closeSheet(); payFlow(purpose, amount, after); };
+        $('#retry', sh).onclick = () => { closeSheet(); Z.payFlow(purpose, amount, after); };
       }
       $('#done', sh).onclick = () => { closeSheet(); after ? after() : render(); };
     } catch (e) { sh.innerHTML = `<p class="h2">Couldn't confirm payment</p><p class="mut">${esc(errText(e))}</p><button class="btn" id="done">Close</button>`; $('#done', sh).onclick = closeSheet; }
@@ -466,8 +476,8 @@ routes.wallet = async (arg) => {
     ${passOn() ? `<div class="zp"><div class="grow"><p class="t">ZO PASS ACTIVE</p><p class="small" style="color:#FFE7BF">${w.pass_minutes} chat min · ${w.pass_tarot} Tarot · till ${fmtD(w.pass_until)}. Auto-renew off.</p></div></div>`
       : `<div class="zp" id="pass"><div class="grow"><p class="t">ZO PASS</p><p class="small" style="color:#FFE7BF">30 chat minutes · 3 Tarot readings · full Kundli · 30 days</p><p class="small" style="color:#FFE7BF;margin-top:4px">One-time payment. No auto-renew, no hidden debits.</p></div><div style="text-align:right"><p class="p">₹199</p><span class="btn3" style="margin-top:6px">Buy</span></div></div>`}
     <p class="sec">Transactions</p><div class="card" id="tx"><p class="small">Loading…</p></div></div>`);
-  $('#add', v).onclick = () => rechargeSheet({ after: () => routes.wallet() });
-  const p = $('#pass', v); if (p) p.onclick = () => payFlow('pass', 199, () => routes.wallet());
+  $('#add', v).onclick = () => Z.rechargeSheet({ after: () => routes.wallet() });
+  const p = $('#pass', v); if (p) p.onclick = () => Z.payFlow('pass', 199, () => routes.wallet());
   if (arg === '?pass' && p) p.click();
   const { data } = await sb.from('astro_transactions').select('*').order('created_at', { ascending: false }).limit(100);
   const sign = t => t.direction === 'credit' ? '+' : t.direction === 'debit' ? '−' : '';
@@ -541,7 +551,7 @@ routes.tarot = async () => {
   $('#rev').onclick = async () => {
     const b = $('#rev'); b.disabled = true; b.textContent = 'Rhea is reading your cards…';
     try { const r = await api('tarot.draw', { topic, question: $('#q').value }); await refreshWallet(); showReading(r.reading); routes.tarot.past(v); picks = []; v.querySelectorAll('[data-c]').forEach(x => x.classList.remove('on')); b.textContent = 'Reveal reading · ' + priceLabel(); $('#pk').textContent = 'Pick 3 cards · 0 of 3'; }
-    catch (e) { b.disabled = false; b.textContent = 'Reveal reading · ' + priceLabel(); if (e.code === 'need_recharge') rechargeSheet({ need: 49, reason: 'A Tarot reading costs ₹49.', after: () => routes.tarot() }); else toast(errText(e)); }
+    catch (e) { b.disabled = false; b.textContent = 'Reveal reading · ' + priceLabel(); if (e.code === 'need_recharge') Z.rechargeSheet({ need: 49, reason: 'A Tarot reading costs ₹49.', after: () => routes.tarot() }); else toast(errText(e)); }
   };
   routes.tarot.past = async (root) => {
     const { data } = await sb.from('astro_tarot').select('*').order('created_at', { ascending: false }).limit(10);
@@ -574,6 +584,6 @@ sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { S.profile = null;
 // and can add ERR messages. First render waits until every module script has loaded.
 window.ZO = { CFG, sb, FN, S, routes, ERR, RASHI, RASHI_EN, GLYPH, INTERESTS, CITIES, ICON,
   $, esc, rupee, mmss, fmtD, fmtT, fmtDT, avatar, toast, clearTimers, every, api, errText, loadMe, loadAstros, refreshWallet, passOn,
-  go, render, renderFatal, setView, topbar, walletPill, openSheet, closeSheet, ask, suggestedAstro, rechargeSheet, payFlow, chartSVG };
+  go, render, renderFatal, setView, topbar, walletPill, openSheet, closeSheet, ask, suggestedAstro, pricingLine, rechargeSheet, payFlow, chartSVG, loadScript };
 if (document.readyState === 'complete') render(); else window.addEventListener('load', render, { once: true });
 })();

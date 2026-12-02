@@ -1,5 +1,520 @@
-/* mod-money.js: feature module. Uses window.ZO (see bottom of app.js). */
+/* mod-money.js: Kundli (S22), Tarot (S23, S24), wallet (S25), add money (S26), payment result (S27), Zo Pass (S28).
+   Replaces Z.payFlow and Z.rechargeSheet. Uses window.ZO (see bottom of app.js). */
 (() => {
 'use strict';
 const Z = window.ZO;
+if (!Z) return;
+const { S, $, esc, rupee, fmtD, fmtDT, avatar, toast, api, errText, openSheet, closeSheet, setView, topbar, walletPill } = Z;
+
+Object.assign(Z.ERR, {
+  invalid_amount: 'Pick an amount between ₹50 and ₹10,000.', unknown_action: 'This feature is not available yet. Please update the app or try later.',
+  gateway_error: 'The payment gateway did not respond. No money was taken. Please retry.', not_found: 'We could not find that item.',
+});
+
+// ---------- shared helpers ----------
+const DEF = { rate: 20, tarot: 49, pass: 199, packs: [50, 100, 200, 500, 1000], custom_min: 50, custom_max: 10000, first_recharge_bonus: { pct: 50, cap: 100 } };
+let cfgP = null;
+// Public config with safe defaults when the action is not deployed yet.
+const cfg = () => (cfgP = cfgP || api('config').then(c => ({ ...DEF, ...(c || {}) })).catch(() => ({ ...DEF })));
+Z.moneyCfg = cfg;
+const price = k => (S.meta?.pricing && S.meta.pricing[k]) || DEF[k];
+
+// Extra `me` fields that app.js's loadMe does not keep (first_recharge_eligible, unread, favs).
+let meP = null;
+Z.meX = (force = false) => {
+  if (!force && meP) return meP;
+  meP = api('me').then(me => {
+    if (me.profile) S.profile = { ...S.profile, ...me.profile };
+    if (me.wallet) S.wallet = me.wallet;
+    S.meX = { first_recharge_eligible: me.first_recharge_eligible, unread: me.unread, favs: me.profile?.favs || me.favs, busy: me.busy };
+    return S.meX;
+  }).catch(() => { meP = null; return S.meX || {}; });
+  return meP;
+};
+const bonusFor = (amt, c, elig) => elig && c.first_recharge_bonus ? Math.min(c.first_recharge_bonus.cap || 100, Math.floor(amt * (c.first_recharge_bonus.pct || 50) / 100)) : 0;
+const passOn = () => Z.passOn();
+const shortId = id => String(id || '').replace(/-/g, '').slice(0, 10).toUpperCase();
+const LOCK = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+const lockBox = (what, inner) => `<div class="zm-lock"><div class="zm-blur" aria-hidden="true">${inner}</div><div class="zm-lockcta">${LOCK}<p class="h2">${esc(what)}</p><p class="small">Included with Zo Pass · ${rupee(price('pass'))} for 30 days</p><a class="btn" href="#/pass">Access with ZO PASS</a></div></div>`;
+
+// ---------- S22 Kundli ----------
+const PL_NAME = { Su: 'Sun', Mo: 'Moon', Ma: 'Mars', Me: 'Mercury', Ju: 'Jupiter', Ve: 'Venus', Sa: 'Saturn', Ra: 'Rahu', Ke: 'Ketu' };
+function housesOf(c) {
+  if (Array.isArray(c.planets) && c.planets.length) {
+    const h = {}; c.planets.forEach(p => { const n = +p.house; if (n >= 1 && n <= 12) (h[n] = h[n] || []).push(p.key + (p.retro ? '*' : '')); }); return h;
+  }
+  return c.houses || {};
+}
+function northSVG(c) {
+  const pos = [[100, 56], [52, 30], [30, 52], [56, 100], [30, 148], [52, 172], [100, 150], [148, 172], [172, 148], [146, 100], [172, 52], [148, 30]];
+  const H = housesOf(c); let t = '';
+  for (let h = 1; h <= 12; h++) {
+    const sign = ((c.lagS + h - 1) % 12) + 1; const [x, y] = pos[h - 1]; const pl = H[h] || [];
+    t += `<text x="${x}" y="${y - 8}" fill="#B9ACD8" font-size="9" text-anchor="middle">${sign}</text>`;
+    pl.forEach((k, i) => { const row = Math.floor(i / 2), n = Math.min(2, pl.length - row * 2), col = i % 2; t += `<text x="${x + (n === 2 ? (col ? 11 : -11) : 0)}" y="${y + 5 + row * 11}" fill="#F3EEFF" font-size="10" font-weight="700" text-anchor="middle">${esc(k)}</text>`; });
+    if (h === 1) t += `<text x="${x}" y="${y + 29}" fill="#F5B53F" font-size="8" text-anchor="middle">Lagna</text>`;
+  }
+  return `<svg class="kchart" viewBox="0 0 200 200" role="img" aria-label="North Indian lagna chart"><rect x="4" y="4" width="192" height="192" fill="#1B0C33" stroke="#53308A" stroke-width="2"/><path d="M4 4L196 196M196 4L4 196M100 4L196 100L100 196L4 100Z" fill="none" stroke="#F5B53F" stroke-width="1.6"/>${t}</svg>`;
+}
+function southSVG(c) {
+  // Fixed signs: Pisces top-left, clockwise. [col,row] for sign index 0 (Mesh) .. 11 (Meen).
+  const cell = [[1, 0], [2, 0], [3, 0], [3, 1], [3, 2], [3, 3], [2, 3], [1, 3], [0, 3], [0, 2], [0, 1], [0, 0]];
+  const H = housesOf(c); const bySign = {};
+  Object.entries(H).forEach(([h, arr]) => { bySign[(c.lagS + +h - 1) % 12] = arr; });
+  let t = '';
+  for (let s = 0; s < 12; s++) {
+    const [cx, cy] = cell[s], x = 4 + cx * 48, y = 4 + cy * 48, pl = bySign[s] || [];
+    t += `<rect x="${x}" y="${y}" width="48" height="48" fill="${s === c.lagS ? '#2E1352' : '#1B0C33'}" stroke="#F5B53F" stroke-width="1.2"/>`;
+    t += `<text x="${x + 4}" y="${y + 11}" fill="#B9ACD8" font-size="8">${esc(Z.RASHI[s].slice(0, 4))}</text>`;
+    if (s === c.lagS) t += `<text x="${x + 44}" y="${y + 11}" fill="#F5B53F" font-size="7" text-anchor="end">Asc</text>`;
+    pl.forEach((k, i) => { t += `<text x="${x + (i % 2 ? 35 : 13)}" y="${y + 26 + Math.floor(i / 2) * 11}" fill="#F3EEFF" font-size="10" font-weight="700" text-anchor="middle">${esc(k)}</text>`; });
+  }
+  return `<svg class="kchart" viewBox="0 0 200 200" role="img" aria-label="South Indian rashi chart"><rect x="52" y="52" width="96" height="96" fill="#140826"/><text x="100" y="96" fill="#F5B53F" font-size="11" font-weight="700" text-anchor="middle">Rashi chart</text><text x="100" y="112" fill="#8C7FB0" font-size="8" text-anchor="middle">South Indian</text>${t}</svg>`;
+}
+Z.chartSVGStyle = (c, style) => style === 'south' ? southSVG(c) : northSVG(c);
+
+const KTABS = [['chart', 'Chart'], ['planets', 'Planets'], ['dasha', 'Dasha'], ['dosh', 'Dosh']];
+Z.routes.kundli = async (arg) => {
+  const p = S.profile, c = p.chart || {};
+  let tab = KTABS.some(t => t[0] === arg) ? arg : 'chart';
+  let style = p.chart_style === 'south' ? 'south' : 'north';
+  const tobUnknown = p.tob_unknown || c.tobKnown === false;
+  const v = setView(`${topbar('Kundli', false, `<button class="ibtn" id="kEdit" aria-label="Edit birth details"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>`)}
+    <div class="zm-tabs" role="tablist">${KTABS.map(([k, l]) => `<button role="tab" data-k="${k}" class="${k === tab ? 'on' : ''}">${l}${k !== 'chart' && !passOn() ? ' ' + LOCK : ''}</button>`).join('')}</div>
+    <div class="scroll" id="kb"></div>`);
+  $('#kEdit', v).onclick = () => Z.editBirth();
+  const head = `<div class="card row"><div class="grow"><p class="h2">${esc(p.name)}</p><p class="small">${esc(fmtD(p.dob))} · ${tobUnknown ? 'time unknown' : esc((p.tob || '').slice(0, 5))} · ${esc(p.place)}</p></div><span class="tag">${Z.GLYPH[c.moonS] || ''} ${esc(Z.RASHI[c.moonS] || c.rashi)}</span></div>
+    ${tobUnknown ? `<div class="zm-warn"><b>Lagna may be inaccurate</b><span>Your birth time is unknown, so Lagna and houses are approximate. <button class="link" id="kAdd">Add birth time</button></span></div>` : ''}`;
+  const pandit = `<div class="card col"><div class="row">${avatar('vishnu')}<div class="grow"><p class="h2">Ask Pandit ji about your Kundli</p><p class="small">Dosh, dasha effects and simple remedies</p></div></div><a class="btn" href="#/astro/vishnu">Chat with Pandit ji</a></div>`;
+  const lagDeg = c.lagna_deg != null && isFinite(c.lagna_deg) ? ` ${Number(c.lagna_deg).toFixed(1)}°` : '';
+  const body = {
+    chart: () => `<div class="card col">
+        <div class="seg zm-style"><button class="chip${style === 'north' ? ' on' : ''}" data-st="north">North Indian</button><button class="chip${style === 'south' ? ' on' : ''}" data-st="south">South Indian</button></div>
+        ${Z.chartSVGStyle(c, style)}
+        <p class="small" style="text-align:center">${Object.entries(PL_NAME).filter(([k]) => JSON.stringify(housesOf(c)).includes('"' + k)).map(([k, n]) => `${k} ${n}`).join(' · ')}${style === 'north' ? '. Numbers are signs.' : ''}${(c.planets || []).some(x => x.retro) ? ' * retrograde.' : ''}</p></div>
+      <div class="card"><div class="kv"><span>Lagna (ascendant)</span><span>${esc(c.lagna)}${esc(lagDeg)}${tobUnknown ? ' (approx.)' : ''}</span></div><div class="kv"><span>Rashi (moon sign)</span><span>${esc(c.rashi)} · ${esc(c.rashi_en)}</span></div><div class="kv"><span>Nakshatra</span><span>${esc(c.nak)}${c.pada ? ' · pada ' + esc(c.pada) : ''}</span></div><div class="kv"><span>Sun sign</span><span>${esc(c.sun)}</span></div></div>
+      ${c.approxPlace ? '<p class="small">We did not recognise the birth place, so Delhi coordinates were used. Edit to a major city for better accuracy.</p>' : ''}
+      ${passOn() ? '' : `<a class="card row zm-upsell" href="#/pass">${LOCK}<div class="grow"><p class="h2" style="font-size:15px">Planets, Dasha and Dosh</p><p class="small">Unlock your full Kundli with Zo Pass</p></div><span class="btn3">${rupee(price('pass'))}</span></a>`}`,
+    planets: () => {
+      const pl = Array.isArray(c.planets) ? c.planets : null;
+      const table = rows => `<div class="card zm-table"><div class="zm-tr zm-th"><span>Planet</span><span>Sign</span><span>House</span><span>Degree</span></div>${rows.map(x => `<div class="zm-tr"><span><b>${esc(x.name || PL_NAME[x.key] || x.key)}</b>${x.retro ? ' <span class="tag r">R</span>' : ''}</span><span>${esc(x.sign_name || (Number.isInteger(x.sign) ? Z.RASHI[x.sign] : x.sign) || '')}</span><span>${esc(x.house ?? '')}</span><span>${x.deg != null ? esc(Number(x.deg).toFixed(1)) + '°' : ''}</span></div>`).join('')}</div>`;
+      if (!passOn()) return lockBox('See all 9 planets with sign, house and degree', table(Object.keys(PL_NAME).map((k, i) => ({ key: k, sign_name: Z.RASHI[(i * 5) % 12], house: (i * 7) % 12 + 1, deg: (i * 3.7) % 30 })))) + pandit;
+      if (!pl || !pl.length) return `<div class="card empty">Planet positions are being calculated for your chart. Check back in a little while.</div>${pandit}`;
+      return table(pl) + `<p class="small">R = retrograde (vakri). Degrees are within the sign, sidereal (Lahiri).</p>${pandit}`;
+    },
+    dasha: () => {
+      const d = Array.isArray(c.dasha) ? c.dasha : [];
+      const list = `<div class="card dasha">${d.map(x => `<div class="kv${x.lord === c.cur ? ' cur' : ''}"><span>${esc(x.lord)}${x.lord === c.cur ? ' · now' : ''}</span><span>${esc(fmtD(x.from))} – ${esc(fmtD(x.to))}</span></div>`).join('')}</div>`;
+      if (!passOn()) return lockBox('Your Vimshottari dasha timeline', list) + pandit;
+      return `<div class="card"><div class="kv cur"><span>Current mahadasha</span><span class="gold">${esc(c.cur)} till ${esc(fmtD(c.curTo))}</span></div></div><p class="sec">Vimshottari dasha</p>${list}${pandit}`;
+    },
+    dosh: () => {
+      const D = c.dosh;
+      const items = [['mangal', 'Mangal dosh'], ['kaal_sarp', 'Kaal Sarp dosh'], ['sade_sati', 'Shani Sade Sati']];
+      const cards = src => items.map(([k, l]) => { const x = (src || {})[k] || {}; return `<div class="card col"><div class="row"><p class="h2 grow">${l}</p>${x.present ? '<span class="tag r">Present</span>' : '<span class="tag g">Not present</span>'}</div>${x.phase ? `<p class="small gold">Phase: ${esc(x.phase)}</p>` : ''}<p class="mut">${esc(x.note || '')}</p></div>`; }).join('');
+      if (!passOn()) return lockBox('Check Mangal, Kaal Sarp and Sade Sati', cards({ mangal: { present: true, note: 'Hidden until you unlock.' }, kaal_sarp: { note: 'Hidden until you unlock.' }, sade_sati: { note: 'Hidden until you unlock.' } })) + pandit;
+      if (!D) return `<div class="card empty">Dosh analysis is being prepared for your chart. Ask Pandit ji meanwhile.</div>${pandit}`;
+      return cards(D) + `<p class="small">A dosh is not a curse. Pandit ji can explain what it means for you, with simple remedies. No paid pujas.</p>${pandit}`;
+    },
+  };
+  const draw = () => {
+    const kb = $('#kb', v); kb.innerHTML = head + body[tab]() + (tab === 'chart' ? pandit : '');
+    const add = $('#kAdd', kb); if (add) add.onclick = () => Z.editBirth();
+    kb.querySelectorAll('[data-st]').forEach(b => b.onclick = async () => {
+      const ns = b.dataset.st; if (ns === style) return; style = ns; draw();
+      try { const r = await api('settings.save', { chart_style: ns }); if (r?.profile) S.profile = { ...S.profile, ...r.profile }; else S.profile.chart_style = ns; }
+      catch { S.profile.chart_style = ns; }
+    });
+  };
+  v.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { tab = b.dataset.k; v.querySelectorAll('[data-k]').forEach(x => x.classList.toggle('on', x === b)); history.replaceState(null, '', '#/kundli/' + tab); draw(); });
+  draw();
+};
+
+// Shared with mod-account (S30): warn that editing regenerates the Kundli.
+Z.editBirth = async () => {
+  if (await Z.ask('Edit birth details?', 'Changing your birth details will regenerate your Kundli: chart, planets, dasha and dosh. Old chats and predictions stay as they are.', 'Edit details', 'Cancel')) Z.go('#/onboard/edit');
+};
+
+// ---------- S23 Tarot pick ----------
+const TOPICS = ['Love', 'Career', 'Money', 'Marriage', 'Family', 'Health', 'General'];
+let draft = { topic: 'Love', q: '', picks: [] };
+const readings = {}; // id -> reading (cache)
+const tarotPrice = () => price('tarot');
+const tarotCost = () => {
+  const w = S.wallet || {};
+  if (passOn() && w.pass_tarot > 0) return { label: `Free (${w.pass_tarot} left)`, via: 'pass' };
+  if (!w.free_tarot_used) return { label: 'First reading free', via: 'free' };
+  return { label: rupee(tarotPrice()), via: 'wallet' };
+};
+async function loadReadings() {
+  try { const r = await api('tarot.list'); const list = r.readings || []; list.forEach(x => readings[x.id] = { ...readings[x.id], ...x }); return list; }
+  catch {
+    const { data } = await Z.sb.from('astro_tarot').select('*').order('created_at', { ascending: false }).limit(20);
+    (data || []).forEach(x => readings[x.id] = { ...x, ...readings[x.id] }); return data || [];
+  }
+}
+Z.routes.tarot = async () => {
+  await Z.refreshWallet();
+  const v = setView(`${topbar('Tarot', false, walletPill())}<div class="scroll">
+    <div class="row">${avatar('rhea')}<div class="grow"><p class="h2">Tarot with Rhea</p><p class="small">Pick a topic, think of your question, then pick 3 cards.</p></div></div>
+    <div class="wrap" id="topics" role="group" aria-label="Topic">${TOPICS.map(t => `<button class="chip${t === draft.topic ? ' on' : ''}" data-t="${t}">${t}</button>`).join('')}</div>
+    <div class="fld"><label for="q">Your question (optional)</label><textarea id="q" class="inp zm-ta" maxlength="200" rows="2" placeholder="e.g. Kya is saal shaadi ka yog hai?">${esc(draft.q)}</textarea><p class="small" id="qc" style="text-align:right">${draft.q.length}/200</p></div>
+    <div class="deck zm-deck" id="deck">${[0, 1, 2, 3, 4, 5].map(i => `<button class="tc" data-c="${i}" aria-label="Card ${i + 1}" aria-pressed="false">✦<i class="zm-n"></i></button>`).join('')}</div>
+    <p class="small" id="pk" style="text-align:center"></p>
+    <button class="btn" id="rev" disabled></button>
+    <p class="small" style="text-align:center" id="pnote"></p>
+    <p class="sec">Past readings</p><div class="col" id="past"><p class="small">Loading…</p></div></div>`);
+  const sync = () => {
+    v.querySelectorAll('[data-c]').forEach(x => { const k = draft.picks.indexOf(+x.dataset.c); x.classList.toggle('on', k >= 0); x.setAttribute('aria-pressed', k >= 0); x.querySelector('.zm-n').textContent = k >= 0 ? k + 1 : ''; });
+    const cost = tarotCost();
+    $('#pk', v).textContent = draft.picks.length < 3 ? `Pick ${3 - draft.picks.length} more card${draft.picks.length === 2 ? '' : 's'} · ${draft.picks.length} of 3` : 'Ready. Rhea will read Past, Present and Future.';
+    const b = $('#rev', v); b.disabled = draft.picks.length < 3; b.textContent = `Reveal · ${cost.label}`;
+    $('#pnote', v).textContent = cost.via === 'wallet' ? `${rupee(tarotPrice())} from wallet (balance ${rupee(S.wallet?.balance)}).` : cost.via === 'pass' ? 'Uses 1 Zo Pass Tarot credit.' : 'Your first Tarot reading is on us.';
+  };
+  v.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { draft.topic = b.dataset.t; v.querySelectorAll('[data-t]').forEach(x => x.classList.toggle('on', x === b)); });
+  const q = $('#q', v); q.oninput = () => { draft.q = q.value.slice(0, 200); $('#qc', v).textContent = `${draft.q.length}/200`; };
+  v.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { const i = +b.dataset.c; if (draft.picks.includes(i)) draft.picks = draft.picks.filter(x => x !== i); else if (draft.picks.length < 3) draft.picks.push(i); sync(); });
+  const needRecharge = () => Z.rechargeSheet({ need: tarotPrice(), reason: `A Tarot reading costs ${rupee(tarotPrice())}. Add money and come back to your cards.`, after: () => Z.go('#/tarot') });
+  $('#rev', v).onclick = async () => {
+    const cost = tarotCost();
+    if (cost.via === 'wallet' && (S.wallet?.balance || 0) < tarotPrice()) return needRecharge();
+    const b = $('#rev', v); b.disabled = true; b.textContent = 'Shuffling your cards…';
+    try {
+      const r = await api('tarot.draw', { topic: draft.topic, question: draft.q.trim(), picks: draft.picks.slice() });
+      const rd = { ...r.reading, followup_until: r.followup_until ?? r.reading?.followup_until ?? null, _fresh: true };
+      readings[rd.id] = rd; draft = { topic: draft.topic, q: '', picks: [] };
+      await Z.refreshWallet();
+      Z.go('#/reading/' + rd.id);
+    } catch (e) { sync(); if (e.code === 'need_recharge') needRecharge(); else toast(errText(e)); }
+  };
+  sync();
+  const list = await loadReadings();
+  const box = $('#past', v); if (!box) return;
+  box.innerHTML = list.length ? list.map(r => `<a class="card row zm-past" href="#/reading/${esc(r.id)}"><div class="zm-mini">${(r.cards || []).slice(0, 3).map(() => '<i></i>').join('')}</div><div class="grow"><p class="h2 one" style="font-size:15px">${esc(r.topic || 'General')} · ${(r.cards || []).map(c => esc(c.name)).join(', ')}</p><p class="small">${esc(fmtDT(r.created_at))} · ${r.paid_via === 'wallet' ? esc(rupee(r.price)) : r.paid_via === 'pass' ? 'Zo Pass' : 'Free'}${(r.followups || r.messages || []).length ? ` · ${(r.followups || r.messages).length} follow-ups` : ''}</p></div><span class="gold">›</span></a>`).join('') : '<p class="small">No readings yet. Your first one is free.</p>';
+};
+
+// ---------- S24 Tarot reading ----------
+const SUIT = { Wands: '♣', Cups: '♥', Swords: '♠', Pentacles: '♦' };
+const cardGlyph = n => { const s = Object.keys(SUIT).find(k => String(n).endsWith(k)); return s ? SUIT[s] : '✦'; };
+Z.routes.reading = async (id) => {
+  let r = readings[id];
+  if (!r || !r.cards) { await loadReadings(); r = readings[id]; }
+  if (!r) { toast('Reading not found'); return Z.go('#/tarot'); }
+  const fresh = !!r._fresh; r._fresh = false;
+  let until = r.followup_until ? new Date(r.followup_until).getTime() : null;
+  const msgs = (r.followups || r.messages || r.follow_ups || []).map(m => ({ role: m.role === 'user' ? 'user' : 'assistant', text: m.text ?? m.content ?? '', at: m.created_at }));
+  const v = setView(`${topbar('Your reading', true, walletPill())}<div class="scroll" id="rs">
+    <div class="row">${avatar('rhea', 'sm')}<div class="grow"><p class="h2" style="font-size:15px">${esc(r.topic || 'General')} reading</p><p class="small zm-wrap">${r.question ? '"' + esc(r.question) + '"' : 'No specific question'} · ${esc(fmtDT(r.created_at))}</p></div></div>
+    <div class="zm-spread">${(r.cards || []).map((c, i) => `<div class="zm-slot"><p class="small gold">${esc(c.position || ['Past', 'Present', 'Future'][i])}</p>
+      <div class="zm-flip${fresh ? '' : ' on'}" data-f="${i}"><div class="zm-in"><div class="zm-back">✦</div><div class="zm-face${c.reversed ? ' rev' : ''}"><span class="zm-g">${cardGlyph(c.name)}</span><span>${esc(c.name)}</span></div></div></div>
+      <p class="small zm-cn" ${fresh ? 'hidden' : ''}>${esc(c.name)}${c.reversed ? ' · reversed' : ''}</p></div>`).join('')}</div>
+    <div class="card col zm-interp" id="interp" ${fresh ? 'hidden' : ''}><div class="row">${avatar('rhea', 'sm', false)}<p class="h2 grow" style="font-size:15px">Rhea says</p></div><p style="white-space:pre-wrap">${esc(r.reading)}</p></div>
+    <div class="col" id="fu" ${fresh ? 'hidden' : ''}>
+      <p class="sec">Ask Rhea a follow-up</p>
+      <div class="zm-fstat" id="fst"></div>
+      <div class="col" id="fmsgs"></div>
+      <div class="zm-fin"><textarea id="ftx" class="inp zm-ta" rows="2" maxlength="500" placeholder="Ask about these cards…" aria-label="Follow-up question"></textarea><button class="send" id="fsend" aria-label="Send">${Z.ICON.send}</button></div>
+      <a class="btn2" href="#/tarot">New reading</a>
+    </div></div>`);
+  const fm = $('#fmsgs', v);
+  const bubble = m => { const d = document.createElement('div'); d.className = 'bub ' + (m.role === 'user' ? 'u' : 'a'); d.textContent = m.text; fm.appendChild(d); return d; };
+  msgs.forEach(bubble);
+  const winOpen = () => until && until > Date.now();
+  const status = () => {
+    const el = $('#fst', v); if (!el) return;
+    const w = S.wallet || {};
+    if (!until) el.innerHTML = `<span class="tag g">FREE</span> Your first follow-up starts a free 10-minute window.`;
+    else if (winOpen()) el.innerHTML = `<span class="tag g">FREE</span> Free follow-ups for <b class="clock">${Z.mmss((until - Date.now()) / 1000)}</b>`;
+    else el.innerHTML = `<span class="tag">${passOn() && w.pass_tarot > 0 ? 'ZO PASS' : rupee(tarotPrice())}</span> Free window over. ${passOn() && w.pass_tarot > 0 ? `Each question uses 1 Zo Pass Tarot credit (${w.pass_tarot} left).` : `Each question costs ${rupee(tarotPrice())}.`}`;
+  };
+  status(); Z.every(1000, status);
+  if (fresh) {
+    v.querySelectorAll('[data-f]').forEach((el, i) => setTimeout(() => { el.classList.add('on'); el.parentElement.querySelector('.zm-cn').hidden = false; }, 400 + i * 700));
+    setTimeout(() => { const a = $('#interp', v), b = $('#fu', v); if (a) a.hidden = false; if (b) b.hidden = false; }, 400 + 3 * 700);
+  }
+  let sending = false;
+  const tx = $('#ftx', v);
+  const send = async () => {
+    const text = tx.value.trim(); if (!text || sending) return;
+    const w = S.wallet || {}, paid = until && !winOpen(), usePass = passOn() && w.pass_tarot > 0;
+    if (paid && !usePass) {
+      if ((w.balance || 0) < tarotPrice()) return Z.rechargeSheet({ need: tarotPrice(), reason: `Follow-up questions cost ${rupee(tarotPrice())} after the free 10 minutes.`, after: () => Z.go('#/reading/' + id) });
+      if (!(await Z.ask(`Ask for ${rupee(tarotPrice())}?`, `Your free 10 minutes are over. This question will cost ${rupee(tarotPrice())} from your wallet (balance ${rupee(w.balance)}).`, `Ask · ${rupee(tarotPrice())}`, 'Not now'))) return;
+    }
+    sending = true; $('#fsend', v).disabled = true; tx.value = '';
+    bubble({ role: 'user', text });
+    const ty = document.createElement('div'); ty.className = 'typing'; ty.innerHTML = '<i></i><i></i><i></i>'; fm.appendChild(ty); ty.scrollIntoView({ block: 'end' });
+    try {
+      const res = await api('tarot.ask', { reading_id: id, text });
+      ty.remove(); bubble({ role: 'assistant', text: res.reply || '' }).scrollIntoView({ block: 'end' });
+      if (res.followup_until) until = new Date(res.followup_until).getTime();
+      r.followup_until = res.followup_until || r.followup_until;
+      (r.followups = r.followups || msgs.map(m => ({ role: m.role, text: m.text }))).push({ role: 'user', text }, { role: 'assistant', text: res.reply || '' });
+      if (res.charged) { await Z.refreshWallet(); toast(res.charged.via === 'pass' ? '1 Zo Pass Tarot credit used' : `${rupee(res.charged.price)} charged from wallet`); }
+      status();
+    } catch (e) {
+      ty.remove(); fm.lastElementChild?.classList.contains('u') && fm.lastElementChild.remove(); tx.value = text;
+      if (e.code === 'need_recharge') Z.rechargeSheet({ need: tarotPrice(), reason: `Follow-up questions cost ${rupee(tarotPrice())} after the free 10 minutes.`, after: () => Z.go('#/reading/' + id) });
+      else if (e.code === 'unknown_action') { const d = document.createElement('div'); d.className = 'sysm'; d.innerHTML = 'Follow-ups are not live yet. <a class="link" href="#/astro/rhea">Chat with Rhea</a>'; fm.appendChild(d); }
+      else toast(errText(e));
+    } finally { sending = false; const b = $('#fsend', v); if (b) b.disabled = false; }
+  };
+  $('#fsend', v).onclick = send;
+  tx.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
+};
+
+// ---------- S25 Wallet ----------
+const txType = t => t.direction === 'failed' ? (t.kind === 'chat_minute' ? 'Not charged' : 'Failed') : ({ recharge: 'Recharge', bonus: 'Bonus', pass: 'Zo Pass', pass_minute: 'Pass minute', chat_minute: 'Chat', tarot: 'Tarot', tarot_followup: 'Tarot', refund: 'Refund' }[t.kind] || (t.direction === 'credit' ? 'Credit' : 'Debit'));
+const txIcon = t => t.direction === 'failed' ? '!' : ({ recharge: '+', bonus: '★', pass: 'Z', pass_minute: 'Z', chat_minute: '💬', tarot: '✦', tarot_followup: '✦', refund: '↺' }[t.kind] || '•');
+const txAmt = t => t.direction === 'failed' ? (t.kind === 'chat_minute' ? '₹0' : 'Failed') : t.kind === 'pass_minute' ? 'Pass' : (t.direction === 'credit' ? '+' : t.direction === 'debit' || t.direction === 'purchase' ? '−' : '') + rupee(t.amount);
+const hasInvoice = t => (t.kind === 'recharge' || t.kind === 'pass') && t.direction !== 'failed';
+let txCache = [];
+
+Z.routes.wallet = async (arg) => {
+  if (arg === '?pass') return Z.go('#/pass');
+  await Z.refreshWallet();
+  const w = S.wallet || {}, rate = price('rate');
+  const v = setView(`${topbar('Wallet')}<div class="scroll">
+    <div class="card col zm-balcard"><p class="small">Wallet balance</p><p class="bal" data-bal>${rupee(w.balance)}</p><p class="small">≈ ${Math.floor((w.balance || 0) / rate)} min of chat at ${rupee(rate)}/min</p><button class="btn" id="add">Add money</button><p class="small" style="text-align:center">Test mode. No real money moves.</p></div>
+    ${passOn() ? `<a class="zp" href="#/pass"><div class="grow"><p class="t">ZO PASS ACTIVE</p><p class="small" style="color:#FFE7BF">${esc(w.pass_minutes)} chat min · ${esc(w.pass_tarot)} Tarot left</p><p class="small" style="color:#FFE7BF">Valid till ${esc(fmtD(w.pass_until))} · auto-renew off</p></div><span class="btn3">Extend</span></a>`
+      : `<a class="zp" href="#/pass"><div class="grow"><p class="t">ZO PASS</p><p class="small" style="color:#FFE7BF">30 chat minutes · 3 Tarot · full Kundli · 30 days</p><p class="small" style="color:#FFE7BF;margin-top:4px">One-time payment. No auto-renew.</p></div><div style="text-align:right"><p class="p">${rupee(price('pass'))}</p><span class="small">/30 days</span></div></a>`}
+    <div class="row"><p class="sec grow">Transactions</p></div>
+    <div class="wrap" id="tf">${[['all', 'All'], ['in', 'Money in'], ['out', 'Spent'], ['failed', 'Failed']].map(([k, l], i) => `<button class="chip${i ? '' : ' on'}" data-f="${k}">${l}</button>`).join('')}</div>
+    <div class="card" id="tx"><p class="small">Loading…</p></div>
+    <a class="small" href="#/help" style="text-align:center;color:var(--gold)">Problem with a payment? Get help</a></div>`);
+  $('#add', v).onclick = () => Z.rechargeSheet({ after: () => Z.routes.wallet() });
+  Z.meX(true);
+  const { data, error } = await Z.sb.from('astro_transactions').select('*').order('created_at', { ascending: false }).limit(100);
+  txCache = data || [];
+  let filter = 'all';
+  const draw = () => {
+    const el = $('#tx', v); if (!el) return;
+    const rows = txCache.filter(t => filter === 'all' || (filter === 'in' && t.direction === 'credit') || (filter === 'out' && (t.direction === 'debit' || t.direction === 'purchase')) || (filter === 'failed' && t.direction === 'failed'));
+    el.innerHTML = error ? `<p class="empty">${esc(errText(error))}</p>` : rows.length ? rows.map(t => `<button class="txn zm-txn" data-id="${esc(t.id)}"><span class="zm-ic ${t.direction === 'credit' ? 'in' : t.direction === 'failed' ? 'bad' : ''}">${txIcon(t)}</span><div class="grow"><p class="one">${esc(t.label)}</p><p class="small">${esc(txType(t))} · ${esc(fmtDT(t.created_at))}</p></div><span class="amt ${t.direction === 'credit' ? 'ok' : t.direction === 'failed' ? 'bad' : ''}">${esc(txAmt(t))}</span></button>`).join('') : '<p class="empty">No transactions here yet.</p>';
+    el.querySelectorAll('[data-id]').forEach(b => b.onclick = () => txSheet(txCache.find(t => t.id === b.dataset.id)));
+  };
+  v.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { filter = b.dataset.f; v.querySelectorAll('[data-f]').forEach(x => x.classList.toggle('on', x === b)); draw(); });
+  draw();
+};
+
+async function txSheet(t) {
+  if (!t) return;
+  const sh = openSheet(`<div class="row"><p class="h2 grow">${esc(txType(t))}</p><span class="amt ${t.direction === 'credit' ? 'ok' : t.direction === 'failed' ? 'bad' : ''}" style="font-weight:800;font-size:20px">${esc(txAmt(t))}</span></div>
+    <p class="mut">${esc(t.label)}</p>
+    <div class="card" id="txd">${txKv(t, null)}</div><div id="inv"></div>
+    <button class="link" data-close style="align-self:center">Close</button>`);
+  let pay = null;
+  try { const r = await api('wallet.tx', { id: t.id }); if (r.tx) Object.assign(t, r.tx); pay = r.payment || null; }
+  catch {
+    if (t.ref_id && hasInvoice(t)) { const { data } = await Z.sb.from('astro_payments').select('*').eq('id', t.ref_id).maybeSingle(); pay = data || null; }
+  }
+  if (!sh.isConnected) return;
+  $('#txd', sh).innerHTML = txKv(t, pay);
+  if (hasInvoice(t)) {
+    const inv = invoiceData(t, pay);
+    $('#inv', sh).innerHTML = `<p class="sec">Invoice</p><div class="card zm-inv">${invoiceInner(inv)}</div><button class="btn" id="dl">Download invoice</button>`;
+    $('#dl', sh).onclick = () => downloadInvoice(inv);
+  } else if (t.direction === 'failed') {
+    $('#inv', sh).innerHTML = `<p class="small">No money was taken for this. If your bank shows a debit, it is refunded automatically within 5 to 7 working days. <a class="gold" href="#/help">Get help</a></p>`;
+  }
+}
+const txKv = (t, p) => [
+  ['Status', t.direction === 'failed' ? '<b class="bad">Failed · no money taken</b>' : '<b class="ok">Successful</b>'],
+  ['Date', esc(fmtDT(t.created_at))],
+  t.balance_after != null ? ['Balance after', esc(rupee(t.balance_after))] : null,
+  ['Transaction ID', esc(shortId(t.id))],
+  p ? ['Payment ID', esc(p.provider_payment_id || shortId(p.id))] : null,
+  p ? ['Paid via', esc(p.provider === 'razorpay' ? 'Razorpay (test mode)' : 'Test checkout')] : null,
+  p?.failure_reason ? ['Reason', esc(p.failure_reason)] : null,
+].filter(Boolean).map(([k, val]) => `<div class="kv"><span>${k}</span><span style="text-align:right">${val}</span></div>`).join('');
+
+function invoiceData(t, p) {
+  const total = Number(t.amount) || 0, base = Math.round(total / 1.18 * 100) / 100, gst = Math.round((total - base) * 100) / 100;
+  return {
+    no: 'ZA-' + shortId(p?.id || t.id), date: fmtD(p?.settled_at || t.created_at), item: t.kind === 'pass' ? 'Zo Pass · 30 days (30 chat min, 3 Tarot, full Kundli)' : 'Wallet recharge',
+    name: S.profile?.name || '', phone: S.profile?.phone ? '+91 ' + S.profile.phone : '', total, base, cgst: Math.round(gst / 2 * 100) / 100, sgst: Math.round((gst - Math.round(gst / 2 * 100) / 100) * 100) / 100,
+    pay: p?.provider_payment_id || (p ? shortId(p.id) : ''), txn: shortId(t.id),
+  };
+}
+const r2 = n => '₹' + Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const invoiceInner = i => `<div class="kv"><span>Invoice no.</span><span>${esc(i.no)}</span></div><div class="kv"><span>Date</span><span>${esc(i.date)}</span></div><div class="kv"><span>Billed to</span><span style="text-align:right">${esc(i.name)}<br>${esc(i.phone)}</span></div><div class="kv"><span>Item</span><span style="text-align:right">${esc(i.item)}</span></div><div class="kv"><span>Taxable value</span><span>${esc(r2(i.base))}</span></div><div class="kv"><span>CGST 9%</span><span>${esc(r2(i.cgst))}</span></div><div class="kv"><span>SGST 9%</span><span>${esc(r2(i.sgst))}</span></div><div class="kv"><span><b>Total (GST incl.)</b></span><span><b>${esc(r2(i.total))}</b></span></div><p class="small" style="margin-top:8px">Test mode receipt. No real money was charged.</p>`;
+function invoiceHTML(i) {
+  const row = (k, val, b) => `<tr><td>${b ? '<b>' + k + '</b>' : k}</td><td class="r">${b ? '<b>' + val + '</b>' : val}</td></tr>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Invoice ${esc(i.no)} · Zo Astro</title>
+<style>body{font:14px/1.5 system-ui,sans-serif;color:#1A0A2E;max-width:640px;margin:24px auto;padding:0 16px}h1{margin:0;color:#6E22B0;font-size:24px}.m{color:#666;font-size:12px}table{width:100%;border-collapse:collapse;margin-top:16px}td{padding:8px 0;border-bottom:1px solid #ddd;vertical-align:top}.r{text-align:right}.t{border:2px dashed #C13BFF;padding:8px 12px;border-radius:8px;margin-top:16px;color:#6E22B0;font-weight:600}button{margin-top:16px;padding:10px 18px;border-radius:8px;border:0;background:#6E22B0;color:#fff;font-weight:700;cursor:pointer}@media print{button{display:none}}</style></head><body>
+<h1>Zo Astro</h1><p class="m">Demo app · Tax invoice (test mode)</p>
+<table>${row('Invoice no.', esc(i.no))}${row('Date', esc(i.date))}${row('Billed to', esc(i.name) + '<br>' + esc(i.phone))}${row('Item', esc(i.item))}${row('Taxable value', esc(r2(i.base)))}${row('CGST @ 9%', esc(r2(i.cgst)))}${row('SGST @ 9%', esc(r2(i.sgst)))}${row('Total (GST inclusive)', esc(r2(i.total)), true)}${i.pay ? row('Payment ID', esc(i.pay)) : ''}${row('Transaction ID', esc(i.txn))}</table>
+<p class="t">TEST MODE: no real money was charged. This document is a demo receipt, not a valid tax invoice.</p>
+<button onclick="window.print()">Print or save as PDF</button></body></html>`;
+}
+function downloadInvoice(i) {
+  const html = invoiceHTML(i);
+  let w = null;
+  try { w = window.open('', '_blank'); } catch {}
+  if (w && w.document) { w.document.open(); w.document.write(html); w.document.close(); return; }
+  const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+  const a = document.createElement('a'); a.href = url; a.download = `zo-astro-invoice-${i.no}.html`; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000); toast('Invoice downloaded');
+}
+
+// ---------- S26 Add money ----------
+Z.rechargeSheet = function rechargeSheet({ need = 0, reason = '', after } = {}) {
+  let c = { ...DEF, packs: S.meta?.pricing?.packs || DEF.packs };
+  let elig = S.meX?.first_recharge_eligible;
+  let amt = c.packs.find(p => p >= Math.max(need, 100)) || c.packs[1], custom = false;
+  const sh = openSheet(`<div class="row"><p class="h2 grow">Add money</p><span class="tag r">TEST MODE</span></div>${reason ? `<p class="mut">${esc(reason)}</p>` : ''}
+    <div id="frb"></div>
+    <p class="small">Balance <b data-bal>${rupee(S.wallet?.balance)}</b> · Chat ${rupee(price('rate'))}/min</p>
+    <div class="packs" id="pk"></div>
+    <div class="fld" id="cw" hidden><label for="ca">Enter amount (₹${c.custom_min} to ₹${Number(c.custom_max).toLocaleString('en-IN')})</label><input id="ca" class="inp" inputmode="numeric" maxlength="5" placeholder="e.g. 300"><p class="err-t" id="ce" hidden></p></div>
+    <button class="btn" id="pay"></button>
+    <p class="small" style="text-align:center">All amounts include 18% GST. Test mode: no real money moves.</p>`);
+  const minutes = a => Math.floor(a / price('rate'));
+  const draw = () => {
+    const bonusTxt = a => { const b = bonusFor(a, c, elig); return b ? `<small class="ok">+${rupee(b)} bonus</small>` : `<small>${minutes(a)} min chat</small>`; };
+    $('#pk', sh).innerHTML = c.packs.map(p => `<button class="pack${!custom && p === amt ? ' on' : ''}" data-p="${p}">${rupee(p)}${bonusTxt(p)}</button>`).join('') + `<button class="pack${custom ? ' on' : ''}" data-p="custom">Custom<small>₹${c.custom_min}+</small></button>`;
+    $('#frb', sh).innerHTML = elig && c.first_recharge_bonus ? `<div class="zm-bonus"><b>First recharge bonus</b><span>Get ${c.first_recharge_bonus.pct}% extra, up to ${rupee(c.first_recharge_bonus.cap)}, on your first recharge.</span></div>` : '';
+    $('#cw', sh).hidden = !custom;
+    sh.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { if (b.dataset.p === 'custom') { custom = true; draw(); $('#ca', sh).focus(); validate(); } else { custom = false; amt = +b.dataset.p; draw(); } });
+    label();
+  };
+  const validate = () => {
+    const raw = $('#ca', sh).value.replace(/\D/g, ''); $('#ca', sh).value = raw;
+    const n = +raw, ok = raw && n >= c.custom_min && n <= c.custom_max;
+    const er = $('#ce', sh); er.hidden = ok || !raw; er.textContent = `Enter an amount between ₹${c.custom_min} and ₹${Number(c.custom_max).toLocaleString('en-IN')}.`;
+    $('#ca', sh).classList.toggle('err', !!raw && !ok);
+    amt = ok ? n : 0; label();
+  };
+  const label = () => {
+    const b = $('#pay', sh); const bn = bonusFor(amt, c, elig);
+    b.disabled = !amt; b.textContent = amt ? `Add ${rupee(amt)}${bn ? ` · get ${rupee(amt + bn)}` : ''}` : 'Enter an amount';
+  };
+  $('#ca', sh).oninput = validate;
+  $('#pay', sh).onclick = () => { if (!amt) return; closeSheet(); Z.payFlow('recharge', amt, after); };
+  draw();
+  cfg().then(x => { if (!sh.isConnected) return; c = { ...x, packs: x.packs || c.packs }; if (!c.packs.includes(amt) && !custom) amt = c.packs.find(p => p >= Math.max(need, 100)) || c.packs[1]; draw(); });
+  if (elig === undefined) Z.meX(true).then(m => { if (!sh.isConnected) return; elig = !!m.first_recharge_eligible; draw(); });
+};
+
+// ---------- S27 Pay flow + result ----------
+const REASON = [[/declin/i, 'Your bank declined the payment.'], [/cancel|closed/i, 'The payment was cancelled before it finished.'], [/insufficient/i, 'Your account did not have enough balance.'], [/timeout|timed out/i, 'The bank took too long to respond.'], [/signature/i, 'We could not verify the payment with the bank.']];
+const plainReason = r => { for (const [re, t] of REASON) if (re.test(r || '')) return t; return r ? String(r).replace(/\s*\(test\)\s*/i, '') + '.' : 'The payment did not go through.'; };
+const OK_SVG = '<svg class="big-ok" viewBox="0 0 88 88" role="img" aria-label="Payment successful"><circle cx="44" cy="44" r="40" fill="#123A2A" stroke="#7EE2B0" stroke-width="3"/><path d="M28 45l11 11 21-23" fill="none" stroke="#7EE2B0" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const BAD_SVG = '<svg class="big-ok" viewBox="0 0 88 88" role="img" aria-label="Payment failed"><circle cx="44" cy="44" r="40" fill="#3A1218" stroke="#FF7A8A" stroke-width="3"/><path d="M30 30l28 28M58 30L30 58" stroke="#FF7A8A" stroke-width="5" stroke-linecap="round"/></svg>';
+
+Z.payFlow = async function payFlow(purpose, amount, after) {
+  let order;
+  try { order = await api('pay.create', { purpose, amount }); } catch (e) { return toast(errText(e)); }
+  if (order.provider === 'razorpay' && window.Razorpay !== undefined) return razorpay(order, after);
+  if (order.provider === 'razorpay') { await loadScript('https://checkout.razorpay.com/v1/checkout.js').catch(() => {}); if (window.Razorpay) return razorpay(order, after); }
+  const amt = order.amount || amount;
+  const label = purpose === 'pass' ? (passOn() ? 'Extend Zo Pass · +30 days' : 'Zo Pass · 30 days') : 'Wallet recharge';
+  const sh = openSheet(`<div class="row"><p class="h2 grow">Pay ${rupee(amt)}</p><span class="tag r">TEST MODE</span></div>
+    <p class="mut">${esc(label)} · Zo Astro</p>
+    <div class="testpay">This is a test checkout. No money is taken. Pick an outcome to see how the app handles it.</div>
+    <div class="upi" role="radiogroup" aria-label="Pay with">${['PhonePe', 'Google Pay', 'Paytm', 'Other UPI app'].map(u => `<label><input type="radio" name="upi"><span class="grow">${u}</span></label>`).join('')}</div>
+    ${purpose === 'pass' ? `<p class="small">One-time payment for 30 days. Auto-renew is off.${passOn() ? ` Your pass will run till ${esc(fmtD(new Date(new Date(S.wallet.pass_until).getTime() + 30 * 864e5).toISOString()))}.` : ''}</p>` : '<p class="small">Amount includes 18% GST.</p>'}
+    <button class="btn" id="ok">Pay ${rupee(amt)} · test success</button>
+    <div class="zm-2"><button class="btn2" id="no">Simulate failure</button><button class="btn2" id="pend">Simulate pending</button></div>
+    <button class="link" id="cx" style="align-self:center">Cancel</button>`, () => cancel());
+  let inCheckout = true;
+  const cancel = () => { if (!inCheckout) return; inCheckout = false; api('pay.confirm', { payment_id: order.payment_id, outcome: 'failure', reason: 'Checkout closed' }).catch(() => {}); toast('Payment cancelled. No money taken.'); };
+  $('#cx', sh).onclick = () => { closeSheet(); cancel(); };
+  const ctx = { sh, purpose, amount: amt, after, payment_id: order.payment_id };
+  const settle = async (outcome) => {
+    inCheckout = false;
+    sh.innerHTML = '<div class="boot" style="padding:30px"><div class="spin"></div><p>Confirming payment…</p></div>';
+    try {
+      const r = await api('pay.confirm', { payment_id: order.payment_id, outcome, reason: outcome === 'failure' ? 'Bank declined (test)' : null });
+      await Z.refreshWallet();
+      showResult(ctx, r);
+    } catch (e) { sh.innerHTML = `<p class="h2">Couldn't confirm payment</p><p class="mut">${esc(errText(e))}</p><button class="btn" id="done">Close</button>`; $('#done', sh).onclick = closeSheet; }
+  };
+  $('#ok', sh).onclick = () => settle('success');
+  $('#no', sh).onclick = () => settle('failure');
+  $('#pend', sh).onclick = () => settle('pending');
+};
+
+function showResult(ctx, r) {
+  const { sh, purpose, amount, after } = ctx;
+  if (!sh.isConnected) return;
+  const st = r.status;
+  if (st === 'paid' || st === 'success') {
+    const bonus = Number(r.bonus) || 0, bal = r.balance ?? S.wallet?.balance;
+    if (purpose === 'recharge' && S.meX) S.meX.first_recharge_eligible = false;
+    sh.innerHTML = `${OK_SVG}<p class="h2" style="text-align:center">${purpose === 'pass' ? 'Zo Pass active' : rupee(amount) + ' added'}</p>
+      <div class="card">${[
+        ['Amount paid', rupee(amount)], bonus ? ['First recharge bonus', '<b class="ok">+' + esc(rupee(bonus)) + '</b>'] : null,
+        purpose === 'pass' ? ['Valid till', esc(fmtD(r.pass_until || S.wallet?.pass_until))] : null,
+        purpose === 'pass' ? ['Pass balance', esc(`${r.pass_minutes ?? S.wallet?.pass_minutes} min · ${r.pass_tarot ?? S.wallet?.pass_tarot} Tarot`)] : null,
+        ['Wallet balance', esc(rupee(bal))], ['Transaction ID', esc(r.txn_id || r.provider_payment_id || shortId(ctx.payment_id))],
+      ].filter(Boolean).map(([k, v]) => `<div class="kv"><span>${k}</span><span>${v}</span></div>`).join('')}</div>
+      <button class="btn" id="done">Continue</button>`;
+    $('#done', sh).onclick = () => { closeSheet(); after ? after() : Z.render(); };
+  } else if (st === 'pending' || st === 'created' || st === 'processing') {
+    pendingView(ctx);
+  } else {
+    sh.innerHTML = `${BAD_SVG}<p class="h2" style="text-align:center">Payment failed</p><p class="mut" style="text-align:center">${esc(plainReason(r.reason))} No money was taken and nothing was added.</p>
+      <button class="btn" id="retry">Try again</button><button class="link" id="done" style="align-self:center">Not now</button>`;
+    $('#retry', sh).onclick = () => { closeSheet(); Z.payFlow(purpose, amount, after); };
+    $('#done', sh).onclick = closeSheet;
+  }
+}
+
+function pendingView(ctx) {
+  const { sh } = ctx; const t0 = Date.now(), LIMIT = 60000;
+  sh.innerHTML = `<div class="boot" style="padding:20px 0 6px"><div class="spin"></div></div><p class="h2" style="text-align:center">Payment pending</p>
+    <p class="mut" style="text-align:center">Waiting for your bank to confirm ${rupee(ctx.amount)}. Please don't pay again.</p><p class="small" style="text-align:center" id="pw">Checking… 60 s</p>
+    <button class="link" id="bg" style="align-self:center">Continue in background</button>`;
+  let stop = false;
+  $('#bg', sh).onclick = () => { stop = true; closeSheet(); toast("We'll notify you when the payment is confirmed."); };
+  const poll = async () => {
+    if (stop || !sh.isConnected) return;
+    const left = Math.max(0, Math.ceil((LIMIT - (Date.now() - t0)) / 1000));
+    const pw = $('#pw', sh); if (pw) pw.textContent = `Checking… ${left} s`;
+    let s = null;
+    try { s = await api('pay.status', { payment_id: ctx.payment_id }); } catch {}
+    if (stop || !sh.isConnected) return;
+    const st = s?.status;
+    if (st === 'paid' || st === 'success' || st === 'failed') { await Z.refreshWallet(); return showResult(ctx, { ...s, status: st === 'success' ? 'paid' : st, balance: s.balance ?? S.wallet?.balance }); }
+    if (Date.now() - t0 >= LIMIT) {
+      sh.innerHTML = `<p class="h2" style="text-align:center;margin-top:10px">Still processing</p><p class="mut" style="text-align:center">Your bank has not confirmed yet. We'll notify you as soon as it does. If money was taken and the payment fails, it is refunded automatically within 5 to 7 working days.</p><button class="btn" id="done">OK</button>`;
+      $('#done', sh).onclick = closeSheet; return;
+    }
+    setTimeout(poll, 3000);
+  };
+  setTimeout(poll, 2000);
+}
+
+function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
+function razorpay(order, after) {
+  const rz = new window.Razorpay({
+    key: order.key_id, order_id: order.order_id, amount: order.amount * 100, currency: 'INR', name: 'Zo Astro',
+    description: order.purpose === 'pass' ? 'Zo Pass · 30 days' : 'Wallet recharge', theme: { color: '#6E22B0' },
+    prefill: { contact: S.profile?.phone ? '+91' + S.profile.phone : undefined },
+    handler: async (resp) => {
+      try {
+        const r = await api('pay.confirm', { payment_id: order.payment_id, ...resp }); await Z.refreshWallet();
+        const sh = openSheet('<div></div>'); showResult({ sh, purpose: order.purpose, amount: order.amount, after, payment_id: order.payment_id }, r);
+      } catch (e) { toast(errText(e)); after ? after() : Z.render(); }
+    },
+    modal: { ondismiss: async () => { await api('pay.confirm', { payment_id: order.payment_id, reason: 'Checkout closed' }).catch(() => {}); toast('Payment cancelled. No money taken.'); } },
+  });
+  rz.on('payment.failed', async (r) => { await api('pay.confirm', { payment_id: order.payment_id, reason: r.error?.description || 'Payment failed' }).catch(() => {}); });
+  rz.open();
+}
+
+// ---------- S28 Zo Pass ----------
+Z.routes.pass = async () => {
+  await Z.refreshWallet();
+  const w = S.wallet || {}, on = passOn(), P = price('pass');
+  const rows = [['Chat with astrologers', `${rupee(price('rate'))}/min`, '30 minutes included'], ['Tarot readings', `${rupee(price('tarot'))} each (first free)`, '3 readings included'], ['Kundli', 'Chart, Lagna, Rashi, Nakshatra', 'Full: planets, dasha, dosh'], ['Validity', '-', '30 days'], ['Auto-renew', '-', 'Never']];
+  const v = setView(`${topbar('Zo Pass')}<div class="scroll">
+    <div class="zp zm-passhero"><div class="grow"><p class="t">ZO PASS</p><p class="small" style="color:#FFE7BF">30 chat minutes · 3 Tarot · full Kundli</p></div><div style="text-align:right"><p class="p">${rupee(P)}</p><span class="small">/30 days</span></div></div>
+    ${on ? `<div class="card col zm-active"><div class="row"><span class="tag g">ACTIVE</span><p class="h2 grow" style="font-size:15px">Valid till ${esc(fmtD(w.pass_until))}</p></div><div class="kv"><span>Chat minutes left</span><span>${esc(w.pass_minutes)}</span></div><div class="kv"><span>Tarot readings left</span><span>${esc(w.pass_tarot)}</span></div><p class="small">Extending adds 30 days from ${esc(fmtD(w.pass_until))}, plus 30 minutes and 3 Tarot.</p></div>` : ''}
+    <div class="card zm-cmp"><div class="zm-cr zm-ch"><span></span><span>Free</span><span class="gold">Zo Pass</span></div>${rows.map(([k, a, b]) => `<div class="zm-cr"><span>${esc(k)}</span><span>${esc(a)}</span><span>${esc(b)}</span></div>`).join('')}</div>
+    <button class="btn" id="buy">${on ? `Extend · ${rupee(P)} for 30 days` : `Get Zo Pass · ${rupee(P)}`}</button>
+    <p class="small" style="text-align:center">One-time payment, GST included. No auto-renew, no hidden debits. Test mode: no real money moves.</p></div>`);
+  $('#buy', v).onclick = () => Z.payFlow('pass', P, () => Z.routes.pass());
+};
 })();
