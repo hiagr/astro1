@@ -6,6 +6,9 @@ const Z = window.ZO;
 if (!Z) return;
 const { S, $, esc, rupee, fmtD, fmtDT, avatar, toast, api, errText, openSheet, closeSheet, setView, topbar, walletPill } = Z;
 const APP_VERSION = '1.0.0';
+// Real build version from the Android package (CI sets 1.0.<run>); falls back to APP_VERSION on the web build.
+let appVer = APP_VERSION;
+(async () => { try { const A = window.Capacitor?.Plugins?.App; const i = A?.getInfo && await A.getInfo(); if (i?.version) { appVer = i.version; document.querySelectorAll('[data-appver]').forEach(e => e.textContent = appVer); } } catch {} })();
 const passOn = () => Z.passOn();
 const meX = (f) => (Z.meX ? Z.meX(f) : Promise.resolve({}));
 const chev = '<span class="gold">›</span>';
@@ -113,7 +116,7 @@ Z.routes.profile = async () => {
       <button class="za-li" id="priv"><span class="za-lic">🔒</span><span class="grow">Privacy policy</span>${chev}</button>
     </div>
     <button class="btn2" id="out">Log out</button>
-    <p class="small" style="text-align:center">Astro v${APP_VERSION} · demo build<br>AI astrologers give guidance, not professional advice. Tele-MANAS helpline 14416.</p></div>`);
+    <p class="small" style="text-align:center">Astro v<span data-appver>${esc(appVer)}</span> · demo build<br>AI astrologers give guidance, not professional advice. Tele-MANAS helpline 14416.</p></div>`);
   $('#out', v).onclick = async () => { if (await Z.ask('Log out?', 'You can log back in with your mobile number anytime.', 'Log out', 'Cancel')) signOut(); };
   $('#terms', v).onclick = () => legal('Terms of use', ['Astro is a demo app. Astrologers in the app are AI and give guidance for entertainment and reflection, not medical, legal or financial advice.', 'Payments run in test mode and never move real money. Wallet balance has no cash value and cannot be withdrawn.', 'Zo Pass is a one-time 30-day purchase. It never renews automatically.', 'You must be 13 or older to use the app.']);
   $('#priv', v).onclick = () => legal('Privacy policy', ['We store your phone number, birth details, chats and transactions to run the app.', 'We never sell your data. Chats are used only to reply to you.', 'You can clear chat history or delete your account from Settings. Deleted accounts are removed after a 7-day grace period.']);
@@ -186,7 +189,7 @@ Z.routes.settings = async () => {
       <button class="za-li" id="out"><span class="za-lic">⎋</span><span class="grow">Log out</span>${chev}</button>
       <button class="za-li bad" id="del"><span class="za-lic">✕</span><span class="grow">Delete account</span>${chev}</button>
     </div>
-    <p class="small" style="text-align:center">Astro v${APP_VERSION}</p></div>`);
+    <p class="small" style="text-align:center">Astro v<span data-appver>${esc(appVer)}</span></p></div>`);
   const save = async (patch, revert, msg) => {
     try { const r = await api('settings.save', patch); if (r?.profile) S.profile = { ...S.profile, ...r.profile }; else Object.assign(S.profile, patch); if (msg) toast(msg); }
     catch (e) { revert(); toast(e.code === 'unknown_action' ? 'This setting can\'t be saved yet.' : errText(e)); }
