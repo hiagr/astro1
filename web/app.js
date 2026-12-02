@@ -569,5 +569,11 @@ routes.profile = async () => {
 // ---------- boot ----------
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { S.profile = null; } });
-render();
+
+// Shared kit for feature modules (web/mod-*.js). Modules register or override routes on ZO.routes
+// and can add ERR messages. First render waits until every module script has loaded.
+window.ZO = { CFG, sb, FN, S, routes, ERR, RASHI, RASHI_EN, GLYPH, INTERESTS, CITIES, ICON,
+  $, esc, rupee, mmss, fmtD, fmtT, fmtDT, avatar, toast, clearTimers, every, api, errText, loadMe, loadAstros, refreshWallet, passOn,
+  go, render, renderFatal, setView, topbar, walletPill, openSheet, closeSheet, ask, suggestedAstro, rechargeSheet, payFlow, chartSVG };
+if (document.readyState === 'complete') render(); else window.addEventListener('load', render, { once: true });
 })();
