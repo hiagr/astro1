@@ -159,7 +159,7 @@ Z.routes.tarot = async () => {
     <div class="row">${avatar('rhea')}<div class="grow"><p class="h2">Tarot with Rhea</p><p class="small">Pick a topic, think of your question, then pick 3 cards.</p></div></div>
     <div class="wrap" id="topics" role="group" aria-label="Topic">${TOPICS.map(t => `<button class="chip${t === draft.topic ? ' on' : ''}" data-t="${t}">${t}</button>`).join('')}</div>
     <div class="fld"><label for="q">Your question (optional)</label><textarea id="q" class="inp zm-ta" maxlength="200" rows="2" placeholder="e.g. Kya is saal shaadi ka yog hai?">${esc(draft.q)}</textarea><p class="small" id="qc" style="text-align:right">${draft.q.length}/200</p></div>
-    <div class="deck zm-deck" id="deck">${[0, 1, 2, 3, 4, 5].map(i => `<button class="tc" data-c="${i}" aria-label="Card ${i + 1}" aria-pressed="false">✦<i class="zm-n"></i></button>`).join('')}</div>
+    <div class="deck zm-deck" id="deck">${[0, 1, 2, 3, 4, 5].map(i => `<button class="tc" data-c="${i}" aria-label="Card ${i + 1}" aria-pressed="false">${cardBack()}<i class="zm-n"></i></button>`).join('')}</div>
     <p class="small" id="pk" style="text-align:center"></p>
     <button class="btn" id="rev" disabled></button>
     <p class="small" style="text-align:center" id="pnote"></p>
@@ -194,8 +194,59 @@ Z.routes.tarot = async () => {
 };
 
 // ---------- S24 Tarot reading ----------
-const SUIT = { Wands: '♣', Cups: '♥', Swords: '♠', Pentacles: '♦' };
-const cardGlyph = n => { const s = Object.keys(SUIT).find(k => String(n).endsWith(k)); return s ? SUIT[s] : '✦'; };
+// Tarot card art: one inline-SVG generator for faces and backs (no image files).
+const MAJORS = ['The Fool', 'The Magician', 'The High Priestess', 'The Empress', 'The Emperor', 'The Hierophant', 'The Lovers', 'The Chariot', 'Strength', 'The Hermit', 'Wheel of Fortune', 'Justice', 'The Hanged Man', 'Death', 'Temperance', 'The Devil', 'The Tower', 'The Star', 'The Moon', 'The Sun', 'Judgement', 'The World'];
+const ROMAN = ['0', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX', 'XXI'];
+const RANKS = { Ace: 'A', Two: '2', Three: '3', Four: '4', Five: '5', Six: '6', Seven: '7', Eight: '8', Nine: '9', Ten: '10', Page: 'P', Knight: 'Kn', Queen: 'Q', King: 'K' };
+const SUITS = { Wands: ['#3A1530', '#E8873A'], Cups: ['#152447', '#6FC3E8'], Swords: ['#241A45', '#C9C3F0'], Pentacles: ['#1E2B1C', '#F5B53F'] };
+let svgN = 0;
+const star = (cx, cy, r, n = 5, k = 0.45) => { let d = ''; for (let i = 0; i < n * 2; i++) { const a = Math.PI * i / n - Math.PI / 2, rr = i % 2 ? r * k : r; d += (i ? 'L' : 'M') + (cx + rr * Math.cos(a)).toFixed(1) + ' ' + (cy + rr * Math.sin(a)).toFixed(1); } return d + 'Z'; };
+const MOTIF = {
+  sun: c => `<circle cx="50" cy="68" r="15" fill="${c}"/>${Array.from({ length: 12 }, (_, i) => { const a = i * Math.PI / 6; return `<path d="M${(50 + 19 * Math.cos(a)).toFixed(1)} ${(68 + 19 * Math.sin(a)).toFixed(1)}L${(50 + 27 * Math.cos(a)).toFixed(1)} ${(68 + 27 * Math.sin(a)).toFixed(1)}" stroke="${c}" stroke-width="2.4" stroke-linecap="round"/>`; }).join('')}<circle cx="50" cy="68" r="9" fill="none" stroke="#2A0B4D" stroke-width="1.2" opacity=".5"/>`,
+  moon: c => `<circle cx="50" cy="68" r="24" fill="none" stroke="${c}" stroke-width="1" opacity=".45"/><path d="M57 46a22 22 0 1 0 0 44a28 28 0 0 1 0-44z" fill="${c}"/><path d="${star(68, 54, 4)}" fill="${c}"/><path d="${star(70, 82, 2.6)}" fill="${c}"/>`,
+  star: c => `<path d="${star(50, 68, 24, 8, 0.42)}" fill="${c}"/><path d="${star(50, 68, 11, 8, 0.5)}" fill="#2A0B4D" opacity=".35"/><path d="${star(28, 48, 3)}" fill="${c}"/><path d="${star(73, 90, 3)}" fill="${c}"/><path d="${star(74, 46, 2.2)}" fill="${c}"/>`,
+  eye: c => `<path d="M24 68Q50 44 76 68Q50 92 24 68z" fill="none" stroke="${c}" stroke-width="2.4"/><circle cx="50" cy="68" r="8" fill="${c}"/><path d="M50 36v8M50 92v8M30 44l5 5M70 44l-5 5" stroke="${c}" stroke-width="2" stroke-linecap="round"/>`,
+};
+const SUIT_ART = {
+  Wands: c => `<g transform="rotate(-20 50 68)"><rect x="47" y="40" width="6" height="56" rx="3" fill="${c}"/><path d="M53 50q9-4 10-12q-9 2-10 12zM47 62q-9-4-10-12q9 2 10 12zM53 76q9-4 10-12q-9 2-10 12z" fill="${c}" opacity=".85"/></g>`,
+  Cups: c => `<path d="M33 46h34q0 24-17 28q-17-4-17-28z" fill="${c}"/><rect x="47.5" y="74" width="5" height="12" fill="${c}"/><path d="M38 92q12-8 24 0z" fill="${c}"/><path d="M38 50h24" stroke="#2A0B4D" stroke-width="1.5" opacity=".4"/>`,
+  Swords: c => `<path d="M50 34l5 10v34h-10v-34z" fill="${c}"/><rect x="36" y="78" width="28" height="5" rx="2.5" fill="${c}"/><rect x="47.5" y="83" width="5" height="11" fill="${c}"/><circle cx="50" cy="97" r="3.5" fill="${c}"/><path d="M50 40v36" stroke="#2A0B4D" stroke-width="1" opacity=".4"/>`,
+  Pentacles: c => `<circle cx="50" cy="68" r="22" fill="none" stroke="${c}" stroke-width="3"/><circle cx="50" cy="68" r="17" fill="none" stroke="${c}" stroke-width="1"/><path d="${star(50, 68, 16, 5, 0.382)}" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round"/>`,
+};
+function tarotSVG(name, idx = 0) {
+  const id = 'zt' + (++svgN), n = String(name || 'Tarot');
+  if (n === '__back') {
+    return `<svg viewBox="0 0 100 150" aria-hidden="true" class="zm-svg"><defs><pattern id="${id}p" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="12" height="12" fill="#24104A"/><path d="M0 0h12v12" fill="none" stroke="#4A2A86" stroke-width="1"/><circle cx="6" cy="6" r="1" fill="#F5B53F" opacity=".55"/></pattern></defs>
+      <rect x="1" y="1" width="98" height="148" rx="9" fill="#1A0930" stroke="#F5B53F" stroke-width="2"/><rect x="7" y="7" width="86" height="136" rx="5" fill="url(#${id}p)" stroke="#F5B53F" stroke-width=".8"/>
+      <circle cx="50" cy="75" r="21" fill="#1A0930" stroke="#F5B53F" stroke-width="1.4"/><circle cx="50" cy="75" r="16" fill="none" stroke="#F5B53F" stroke-width=".6"/><path d="M55 62a13 13 0 1 0 0 26a17 17 0 0 1 0-26z" fill="#F5B53F"/><path d="${star(57, 70, 3.2)}" fill="#F5B53F"/>
+      ${[[16, 18], [84, 18], [16, 132], [84, 132]].map(([x, y]) => `<path d="${star(x, y, 4.5, 4, 0.35)}" fill="#F5B53F"/>`).join('')}</svg>`;
+  }
+  const mi = MAJORS.findIndex(m => n.toLowerCase() === m.toLowerCase());
+  const suit = Object.keys(SUITS).find(k => n.endsWith(k));
+  const [bg, fg] = suit ? SUITS[suit] : ['#3D1468', '#F5B53F'];
+  let art, top;
+  if (suit) {
+    const rank = n.split(' ')[0];
+    top = RANKS[rank] || '';
+    art = SUIT_ART[suit](fg) + (/Queen|King/.test(rank) ? `<path d="M38 30l4 6l8-8l8 8l4-6v8h-24z" fill="${fg}"/>` : '');
+  } else {
+    const k = mi >= 0 ? mi : Math.abs(idx);
+    const m = /sun/i.test(n) ? 'sun' : /moon/i.test(n) ? 'moon' : /star/i.test(n) ? 'star' : ['star', 'sun', 'moon', 'eye'][k % 4];
+    top = mi >= 0 ? ROMAN[mi] : '';
+    art = MOTIF[m](fg);
+  }
+  const fs = n.length > 16 ? 7 : n.length > 12 ? 8 : 9;
+  return `<svg viewBox="0 0 100 150" role="img" aria-label="${esc(n)}" class="zm-svg"><defs><linearGradient id="${id}g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${bg}"/><stop offset="1" stop-color="#12061F"/></linearGradient><radialGradient id="${id}r" cx=".5" cy=".45" r=".5"><stop offset="0" stop-color="${fg}" stop-opacity=".28"/><stop offset="1" stop-color="${fg}" stop-opacity="0"/></radialGradient></defs>
+    <rect x="1" y="1" width="98" height="148" rx="9" fill="url(#${id}g)" stroke="#F5B53F" stroke-width="2"/><rect x="6" y="6" width="88" height="138" rx="5" fill="none" stroke="#F5B53F" stroke-width=".7" opacity=".8"/>
+    <circle cx="50" cy="68" r="38" fill="url(#${id}r)"/>
+    ${top ? `<text x="50" y="22" text-anchor="middle" font-family="Saira,sans-serif" font-size="10" font-weight="700" fill="#F5B53F">${esc(top)}</text>` : ''}
+    <path d="${star(14, 14, 3, 4, 0.35)}M${star(86, 14, 3, 4, 0.35).slice(1)}" fill="#F5B53F" opacity=".8"/>
+    ${art}
+    <rect x="10" y="114" width="80" height="22" rx="4" fill="#12061F" opacity=".75" stroke="#F5B53F" stroke-width=".6"/>
+    <text x="50" y="128.5" text-anchor="middle" font-family="Saira,sans-serif" font-size="${fs}" font-weight="700" fill="#F3EEFF">${esc(n)}</text></svg>`;
+}
+const cardBack = () => tarotSVG('__back');
+Z.tarotSVG = tarotSVG;
 Z.routes.reading = async (id) => {
   let r = readings[id];
   if (!r || !r.cards) { await loadReadings(); r = readings[id]; }
@@ -206,7 +257,7 @@ Z.routes.reading = async (id) => {
   const v = setView(`${topbar('Your reading', true, walletPill())}<div class="scroll" id="rs">
     <div class="row">${avatar('rhea', 'sm')}<div class="grow"><p class="h2" style="font-size:15px">${esc(r.topic || 'General')} reading</p><p class="small zm-wrap">${r.question ? '"' + esc(r.question) + '"' : 'No specific question'} · ${esc(fmtDT(r.created_at))}</p></div></div>
     <div class="zm-spread">${(r.cards || []).map((c, i) => `<div class="zm-slot"><p class="small gold">${esc(c.position || ['Past', 'Present', 'Future'][i])}</p>
-      <div class="zm-flip${fresh ? '' : ' on'}" data-f="${i}"><div class="zm-in"><div class="zm-back">✦</div><div class="zm-face${c.reversed ? ' rev' : ''}"><span class="zm-g">${cardGlyph(c.name)}</span><span>${esc(c.name)}</span></div></div></div>
+      <div class="zm-flip${fresh ? '' : ' on'}" data-f="${i}"><div class="zm-in"><div class="zm-back">${cardBack()}</div><div class="zm-face${c.reversed ? ' rev' : ''}">${tarotSVG(c.name, i)}</div></div></div>
       <p class="small zm-cn" ${fresh ? 'hidden' : ''}>${esc(c.name)}${c.reversed ? ' · reversed' : ''}</p></div>`).join('')}</div>
     <div class="card col zm-interp" id="interp" ${fresh ? 'hidden' : ''}><div class="row">${avatar('rhea', 'sm', false)}<p class="h2 grow" style="font-size:15px">Rhea says</p></div><p style="white-space:pre-wrap">${esc(r.reading)}</p></div>
     <div class="col" id="fu" ${fresh ? 'hidden' : ''}>
@@ -264,10 +315,18 @@ Z.routes.reading = async (id) => {
 };
 
 // ---------- S25 Wallet ----------
-const txType = t => t.direction === 'failed' ? (t.kind === 'chat_minute' ? 'Not charged' : 'Failed') : ({ recharge: 'Recharge', bonus: 'Bonus', pass: 'Zo Pass', pass_minute: 'Pass minute', chat_minute: 'Chat', tarot: 'Tarot', tarot_followup: 'Tarot', refund: 'Refund' }[t.kind] || (t.direction === 'credit' ? 'Credit' : 'Debit'));
-const txIcon = t => t.direction === 'failed' ? '!' : ({ recharge: '+', bonus: '★', pass: 'Z', pass_minute: 'Z', chat_minute: '💬', tarot: '✦', tarot_followup: '✦', refund: '↺' }[t.kind] || '•');
-const txAmt = t => t.direction === 'failed' ? (t.kind === 'chat_minute' ? '₹0' : 'Failed') : t.kind === 'pass_minute' ? 'Pass' : (t.direction === 'credit' ? '+' : t.direction === 'debit' || t.direction === 'purchase' ? '−' : '') + rupee(t.amount);
-const hasInvoice = t => (t.kind === 'recharge' || t.kind === 'pass') && t.direction !== 'failed';
+// A checkout the user closed or cancelled is not a failure: show it as a neutral "Cancelled".
+const CANCEL_RE = /cancel|checkout closed/i;
+const txCancelled = (t, p) => !!t && (t.status === 'cancelled' || t.direction === 'cancelled' || p?.status === 'cancelled' ||
+  ((t.direction === 'failed' || t.status === 'failed') && t.kind !== 'chat_minute' && CANCEL_RE.test([t.label, t.reason, t.failure_reason, t.meta?.reason, p?.failure_reason, p?.reason].filter(Boolean).join(' '))));
+const txFailed = t => t.direction === 'failed' || t.direction === 'cancelled';
+const txLabel = t => txCancelled(t) && /^payment failed/i.test(String(t.label || '')) ? 'Payment cancelled. No money taken.' : t.label;
+const txCls = t => txCancelled(t) ? 'cx' : t.direction === 'credit' ? 'ok' : txFailed(t) ? 'bad' : '';
+Z.txCancelled = txCancelled;
+const txType = t => txCancelled(t) ? 'Cancelled' : txFailed(t) ? (t.kind === 'chat_minute' ? 'Not charged' : 'Failed') : ({ recharge: 'Recharge', bonus: 'Bonus', pass: 'Zo Pass', pass_minute: 'Pass minute', chat_minute: 'Chat', tarot: 'Tarot', tarot_followup: 'Tarot', refund: 'Refund' }[t.kind] || (t.direction === 'credit' ? 'Credit' : 'Debit'));
+const txIcon = t => txCancelled(t) ? '×' : txFailed(t) ? '!' : ({ recharge: '+', bonus: '★', pass: 'Z', pass_minute: 'Z', chat_minute: '💬', tarot: '✦', tarot_followup: '✦', refund: '↺' }[t.kind] || '•');
+const txAmt = t => txCancelled(t) ? 'Cancelled' : txFailed(t) ? (t.kind === 'chat_minute' ? '₹0' : 'Failed') : t.kind === 'pass_minute' ? 'Pass' : (t.direction === 'credit' ? '+' : t.direction === 'debit' || t.direction === 'purchase' ? '−' : '') + rupee(t.amount);
+const hasInvoice = t => (t.kind === 'recharge' || t.kind === 'pass') && !txFailed(t) && !txCancelled(t);
 let txCache = [];
 
 Z.routes.wallet = async (arg) => {
@@ -289,8 +348,8 @@ Z.routes.wallet = async (arg) => {
   let filter = 'all';
   const draw = () => {
     const el = $('#tx', v); if (!el) return;
-    const rows = txCache.filter(t => filter === 'all' || (filter === 'in' && t.direction === 'credit') || (filter === 'out' && (t.direction === 'debit' || t.direction === 'purchase')) || (filter === 'failed' && t.direction === 'failed'));
-    el.innerHTML = error ? `<p class="empty">${esc(errText(error))}</p>` : rows.length ? rows.map(t => `<button class="txn zm-txn" data-id="${esc(t.id)}"><span class="zm-ic ${t.direction === 'credit' ? 'in' : t.direction === 'failed' ? 'bad' : ''}">${txIcon(t)}</span><div class="grow"><p class="one">${esc(t.label)}</p><p class="small">${esc(txType(t))} · ${esc(fmtDT(t.created_at))}</p></div><span class="amt ${t.direction === 'credit' ? 'ok' : t.direction === 'failed' ? 'bad' : ''}">${esc(txAmt(t))}</span></button>`).join('') : '<p class="empty">No transactions here yet.</p>';
+    const rows = txCache.filter(t => filter === 'all' || (filter === 'in' && t.direction === 'credit') || (filter === 'out' && (t.direction === 'debit' || t.direction === 'purchase')) || (filter === 'failed' && (txFailed(t) || txCancelled(t))));
+    el.innerHTML = error ? `<p class="empty">${esc(errText(error))}</p>` : rows.length ? rows.map(t => `<button class="txn zm-txn" data-id="${esc(t.id)}"><span class="zm-ic ${txCancelled(t) ? 'cx' : t.direction === 'credit' ? 'in' : txFailed(t) ? 'bad' : ''}">${txIcon(t)}</span><div class="grow"><p class="one">${esc(txLabel(t))}</p><p class="small">${esc(txType(t))} · ${esc(fmtDT(t.created_at))}</p></div><span class="amt ${txCls(t)}">${esc(txAmt(t))}</span></button>`).join('') : '<p class="empty">No transactions here yet.</p>';
     el.querySelectorAll('[data-id]').forEach(b => b.onclick = () => txSheet(txCache.find(t => t.id === b.dataset.id)));
   };
   v.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { filter = b.dataset.f; v.querySelectorAll('[data-f]').forEach(x => x.classList.toggle('on', x === b)); draw(); });
@@ -299,8 +358,8 @@ Z.routes.wallet = async (arg) => {
 
 async function txSheet(t) {
   if (!t) return;
-  const sh = openSheet(`<div class="row"><p class="h2 grow">${esc(txType(t))}</p><span class="amt ${t.direction === 'credit' ? 'ok' : t.direction === 'failed' ? 'bad' : ''}" style="font-weight:800;font-size:20px">${esc(txAmt(t))}</span></div>
-    <p class="mut">${esc(t.label)}</p>
+  const sh = openSheet(`<div class="row"><p class="h2 grow">${esc(txType(t))}</p><span class="amt ${txCls(t)}" id="txa" style="font-weight:800;font-size:20px">${esc(txAmt(t))}</span></div>
+    <p class="mut">${esc(txLabel(t))}</p>
     <div class="card" id="txd">${txKv(t, null)}</div><div id="inv"></div>
     <button class="link" data-close style="align-self:center">Close</button>`);
   let pay = null;
@@ -310,7 +369,10 @@ async function txSheet(t) {
   }
   if (!sh.isConnected) return;
   $('#txd', sh).innerHTML = txKv(t, pay);
-  if (hasInvoice(t)) {
+  if (txCancelled(t, pay)) { const a = $('#txa', sh); if (a) { a.className = 'amt cx'; a.textContent = 'Cancelled'; } }
+  if (txCancelled(t, pay)) {
+    $('#inv', sh).innerHTML = `<p class="small">You closed the checkout before paying, so nothing was charged and nothing was added.</p>`;
+  } else if (hasInvoice(t)) {
     const inv = invoiceData(t, pay);
     $('#inv', sh).innerHTML = `<p class="sec">Invoice</p><div class="card zm-inv">${invoiceInner(inv)}</div><button class="btn" id="dl">Download invoice</button>`;
     $('#dl', sh).onclick = () => downloadInvoice(inv);
@@ -319,7 +381,7 @@ async function txSheet(t) {
   }
 }
 const txKv = (t, p) => [
-  ['Status', t.direction === 'failed' ? '<b class="bad">Failed · no money taken</b>' : '<b class="ok">Successful</b>'],
+  ['Status', txCancelled(t, p) ? '<b class="cx">Cancelled · no money taken</b>' : txFailed(t) ? '<b class="bad">Failed · no money taken</b>' : '<b class="ok">Successful</b>'],
   ['Date', esc(fmtDT(t.created_at))],
   t.balance_after != null ? ['Balance after', esc(rupee(t.balance_after))] : null,
   ['Transaction ID', esc(shortId(t.id))],

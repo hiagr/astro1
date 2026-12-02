@@ -305,9 +305,9 @@ Z.routes.onboard = async (mode) => {
     ${editing ? '<p class="mut">Changing these will regenerate your Kundli and dasha.</p>' : '<div class="ob-prog"><i style="width:33%"></i></div><p class="mut">Your Kundli is made from these. Astrologers use it to answer you. You can change them later.</p>'}
     <div class="fld" data-f="nm"><label for="nm">Full name</label><input id="nm" class="inp" autocomplete="name" maxlength="40" placeholder="e.g. Priya Sharma" value="${esc(d.name || '')}"><p class="err-t" hidden></p></div>
     <div class="fld" data-f="g"><label>Gender</label><div class="seg">${['female', 'male', 'other'].map(g => `<button type="button" class="chip${d.gender === g ? ' on' : ''}" data-g="${g}">${g[0].toUpperCase() + g.slice(1)}</button>`).join('')}</div><p class="err-t" hidden></p></div>
-    <div class="fld" data-f="dob"><label for="dob">Date of birth</label><input id="dob" class="inp" type="date" min="1920-01-01" max="${today()}" value="${esc(d.dob || '')}"><p class="err-t" hidden></p></div>
+    <div class="fld" data-f="dob"><label for="dob">Date of birth</label><div class="ob-date"><input id="dob" class="inp${d.dob ? ' has' : ''}" type="date" min="1920-01-01" max="${today()}" value="${esc(d.dob || '')}" aria-describedby="dobv"><span class="ob-datev${d.dob ? '' : ' ph'}" id="dobv" aria-hidden="true">${esc(d.dob ? Z.fmtD(d.dob) : 'Select date')}</span></div><p class="err-t" hidden></p></div>
     <div class="fld" data-f="tob"><label for="tob">Time of birth <span class="ob-opt-l">optional</span></label><input id="tob" class="inp" type="time" value="${esc(d.tob || '')}" ${d.tob_unknown ? 'disabled' : ''}>
-      <label class="chk"><input type="checkbox" id="tu" ${d.tob_unknown ? 'checked' : ''}> I don't know my birth time</label><p class="small" id="tuh" ${d.tob_unknown ? '' : 'hidden'}>No problem. We'll use 12:00 noon; lagna will be approximate.</p><p class="err-t" hidden></p></div>
+      <label class="chk"><input type="checkbox" id="tu" ${d.tob_unknown ? 'checked' : ''}> I don't know my birth time</label><p class="small" id="tuh"></p><p class="err-t" hidden></p></div>
     <div class="fld ob-ac" data-f="pob"><label for="pob">Place of birth</label><input id="pob" class="inp" autocomplete="off" placeholder="City, e.g. Lucknow" value="${esc(d.place || '')}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="acl"><div class="ob-acl" id="acl" role="listbox" hidden></div><p class="err-t" hidden></p></div>
     ${editing ? `<div class="fld"><label>Life areas (up to 3)</label><div class="wrap" id="ints">${Z.INTERESTS.map(i => `<button type="button" class="chip${(d.interests || []).includes(i) ? ' on' : ''}" data-i="${esc(i)}">${esc(i)}</button>`).join('')}</div></div>` : ''}
     <p class="err-t" id="e" hidden></p>
@@ -326,9 +326,25 @@ Z.routes.onboard = async (mode) => {
   });
   const nm = $('#nm', v), dob = $('#dob', v), tob = $('#tob', v), tu = $('#tu', v), pob = $('#pob', v), acl = $('#acl', v);
   nm.oninput = () => { d.name = nm.value; fieldErr('nm', ''); saveDraft(); };
-  dob.onchange = dob.oninput = () => { d.dob = dob.value; fieldErr('dob', ''); if (dob.value && ageOn(dob.value) < 13 && ageOn(dob.value) >= 0) fieldErr('dob', 'You need to be 13 or older to use Astro.'); saveDraft(); };
-  tob.oninput = () => { d.tob = tob.value; fieldErr('tob', ''); saveDraft(); };
-  tu.onchange = () => { d.tob_unknown = tu.checked; tob.disabled = tu.checked; $('#tuh', v).hidden = !tu.checked; if (tu.checked) { tob.value = ''; d.tob = ''; } fieldErr('tob', ''); saveDraft(); };
+  // DOB: the picker opens at 1995 instead of today. The seeded value is never treated as a real answer
+  // until the user picks a date (an input/change event; setting .value fires none), so a fake DOB is never saved.
+  let seeded = false;
+  const dobVal = () => (seeded ? '' : dob.value);
+  const dobV = $('#dobv', v);
+  const showDob = () => { const val = dobVal(); dobV.textContent = val ? Z.fmtD(val) : 'Select date'; dobV.classList.toggle('ph', !val); dob.classList.toggle('has', true); };
+  const seed = () => { if (!dob.value && !d.dob) { dob.value = '1995-01-01'; seeded = true; showDob(); } };
+  dob.addEventListener('pointerdown', seed); dob.addEventListener('focus', seed); dob.addEventListener('keydown', seed);
+  dob.onchange = dob.oninput = () => {
+    seeded = false; d.dob = dob.value; fieldErr('dob', ''); showDob();
+    if (dob.value && ageOn(dob.value) < 13 && ageOn(dob.value) >= 0) fieldErr('dob', 'You need to be 13 or older to use Astro.');
+    saveDraft();
+  };
+  if (dob.value) showDob(); else { dob.classList.add('has'); }
+  // Time of birth is optional: empty means unknown (noon is used and lagna is approximate).
+  const tobHint = () => { const h = $('#tuh', v); h.textContent = tu.checked ? 'No problem. We\'ll use 12:00 noon; lagna will be approximate.' : !tob.value ? 'Not sure? Leave it empty. We\'ll use 12:00 noon, so your lagna may be less accurate.' : ''; h.hidden = !h.textContent; };
+  tobHint();
+  tob.oninput = tob.onchange = () => { d.tob = tob.value; fieldErr('tob', ''); tobHint(); saveDraft(); };
+  tu.onchange = () => { d.tob_unknown = tu.checked; tob.disabled = tu.checked; if (tu.checked) { tob.value = ''; d.tob = ''; } fieldErr('tob', ''); tobHint(); saveDraft(); };
   // place autocomplete from Z.CITIES; free text allowed
   let hi = -1;
   const acItems = () => [...acl.querySelectorAll('[data-c]')];
@@ -359,16 +375,16 @@ Z.routes.onboard = async (mode) => {
     if (name.length < 2) bad('nm', name ? 'Name looks too short.' : 'Enter your name.');
     else if (!/^[\p{L}\p{M} .'-]+$/u.test(name)) bad('nm', 'Use letters only.');
     if (!d.gender) bad('g', 'Select your gender.');
-    if (!dob.value) bad('dob', 'Enter your date of birth.');
-    else if (dob.value > today() || dob.value < '1920-01-01') bad('dob', 'Enter a valid date of birth.');
-    else if (ageOn(dob.value) < 13) bad('dob', 'You need to be 13 or older to use Astro.');
-    if (!tu.checked && !tob.value) bad('tob', 'Enter your birth time, or tick "I don\'t know my birth time".');
+    const dv = dobVal();
+    if (!dv) bad('dob', 'Enter your date of birth.');
+    else if (dv > today() || dv < '1920-01-01') bad('dob', 'Enter a valid date of birth.');
+    else if (ageOn(dv) < 13) bad('dob', 'You need to be 13 or older to use Astro.');
     if (!pob.value.trim()) bad('pob', 'Enter your birth place.');
     if (first) { const box = v.querySelector(`[data-f="${first}"]`); box.scrollIntoView({ block: 'center', behavior: 'smooth' }); const i = box.querySelector('input'); if (i && first !== 'g') i.focus({ preventScroll: true }); }
     return !first;
   };
   $('#save', v).onclick = async () => {
-    Object.assign(d, { name: nm.value.trim(), dob: dob.value, tob: tu.checked ? '' : tob.value, tob_unknown: tu.checked, place: pob.value.trim() });
+    Object.assign(d, { name: nm.value.trim(), dob: dobVal(), tob: tu.checked ? '' : tob.value, tob_unknown: tu.checked, place: pob.value.trim() });
     saveDraft();
     if (!validate()) return;
     if (!editing) return Z.go('#/onboard/areas');

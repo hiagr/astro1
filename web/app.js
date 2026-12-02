@@ -28,7 +28,12 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const rupee = n => '₹' + Number(n || 0).toLocaleString('en-IN');
 const mmss = s => { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
-const fmtD = d => { if (!d) return ''; const x = new Date(d.length === 10 ? d + 'T00:00:00' : d); return isNaN(x) ? d : x.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }); };
+// Dates read as "2 Dec 1966" on every device, whatever the WebView locale.
+const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const fmtD = d => { if (!d) return ''; const str = typeof d === 'string'; const x = str && /^\d{4}-\d{2}-\d{2}$/.test(d) ? new Date(d + 'T00:00:00') : new Date(d); return isNaN(x) ? String(d) : `${x.getDate()} ${MON[x.getMonth()]} ${x.getFullYear()}`; };
+// A chat session counts as live only while the server can still bill or resume it.
+const LIVE_STATUS = ['active', 'awaiting_consent', 'locked'];
+const isLive = s => !!s && LIVE_STATUS.includes(s.status) && !s.ended_at;
 const fmtT = d => new Date(d).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
 const fmtDT = d => new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 const avatar = (id, cls = '', online = true) => `<div class="av ${cls}"><img src="img/${esc(id)}.jpg" alt="" loading="lazy">${online ? '<span class="dot"></span>' : ''}</div>`;
@@ -58,7 +63,7 @@ const errText = e => ERR[e.code] || e.message || ERR.server_error;
 
 async function loadMe() {
   const me = await api('me');
-  S.profile = me.profile; S.wallet = me.wallet; S.live = me.session && me.session.status !== 'ended' ? me.session : null;
+  S.profile = me.profile; S.wallet = me.wallet; S.live = isLive(me.session) ? me.session : null;
   S.meta = { ai: me.ai_live, payments: me.payments, pricing: me.pricing };
   // Newer `me` fields (may be missing on older backends).
   S.me = me; S.meAt = Date.now();
@@ -205,7 +210,7 @@ routes.onboard = async (mode) => {
     <div class="fld"><label for="nm">Full name</label><input id="nm" class="inp" autocomplete="name" maxlength="40" value="${esc(p.name || '')}"></div>
     <div class="fld"><label>Gender</label><div class="seg">${['female', 'male', 'other'].map(g => `<button type="button" class="chip${gender === g ? ' on' : ''}" data-g="${g}">${g[0].toUpperCase() + g.slice(1)}</button>`).join('')}</div></div>
     <div class="fld"><label for="dob">Date of birth</label><input id="dob" class="inp" type="date" min="1920-01-01" max="${new Date().toISOString().slice(0, 10)}" value="${esc(p.dob || '')}"></div>
-    <div class="fld"><label for="tob">Time of birth</label><input id="tob" class="inp" type="time" value="${esc((p.tob || '').slice(0, 5))}" ${p.tob_unknown ? 'disabled' : ''}>
+    <div class="fld"><label for="tob">Time of birth (optional)</label><input id="tob" class="inp" type="time" value="${esc((p.tob || '').slice(0, 5))}" ${p.tob_unknown ? 'disabled' : ''}>
       <label class="chk"><input type="checkbox" id="tu" ${p.tob_unknown ? 'checked' : ''}> I don't know my birth time</label></div>
     <div class="fld"><label for="pob">Place of birth</label><input id="pob" class="inp" list="cities" autocomplete="off" placeholder="City, e.g. Lucknow" value="${esc(p.place || '')}"><datalist id="cities">${CITIES.map(c => `<option value="${c}">`).join('')}</datalist></div>
     <div class="fld"><label>What's on your mind? (optional)</label><div class="wrap" id="ints">${INTERESTS.map(i => `<button type="button" class="chip${sel.has(i) ? ' on' : ''}" data-i="${esc(i)}">${esc(i)}</button>`).join('')}</div></div>
@@ -217,7 +222,7 @@ routes.onboard = async (mode) => {
   $('#save').onclick = async () => {
     const b = $('#save'); b.disabled = true; b.textContent = 'Calculating…';
     try {
-      const r = await api('profile.save', { name: $('#nm').value, gender, dob: $('#dob').value, tob: $('#tob').value, tob_unknown: $('#tu').checked, place: $('#pob').value, interests: [...sel], fast_timers: !!p.fast_timers });
+      const r = await api('profile.save', { name: $('#nm').value, gender, dob: $('#dob').value, tob: $('#tu').checked ? null : ($('#tob').value || null), tob_unknown: $('#tu').checked || !$('#tob').value, place: $('#pob').value, interests: [...sel], fast_timers: !!p.fast_timers });
       S.profile = r.profile; toast(editing ? 'Kundli updated' : `Namaste ${r.profile.name.split(' ')[0]}! Your Kundli is ready.`); go(editing ? '#/kundli' : '#/home');
     } catch (e) { const er = $('#e'); er.textContent = errText(e); er.hidden = false; b.disabled = false; b.textContent = editing ? 'Save and update Kundli' : 'Make my Kundli'; }
   };
@@ -314,7 +319,7 @@ routes.chat = async (arg) => {
     if (m.id && m.id <= lastId) return; if (m.id) lastId = m.id;
     const el = document.createElement('div');
     if (m.role === 'system') { el.className = 'sysm'; el.textContent = m.content; }
-    else { el.className = 'bub ' + (m.role === 'user' ? 'u' : 'a'); el.textContent = m.content; const t = document.createElement('span'); t.className = 'meta'; t.textContent = (m.meta?.offline ? 'offline reply · ' : '') + fmtT(m.created_at || Date.now()); el.appendChild(t); }
+    else { el.className = 'bub ' + (m.role === 'user' ? 'u' : 'a'); el.textContent = m.content; const t = document.createElement('span'); t.className = 'meta'; t.textContent = fmtT(m.created_at || Date.now()); if (m.meta?.offline) el.dataset.offline = '1'; el.appendChild(t); }
     box.appendChild(el);
   };
   const loadMsgs = async () => {
@@ -584,7 +589,7 @@ routes.profile = async () => {
     <div class="card row"><div class="av lg" style="display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:800">${esc((p.name || '?')[0])}</div><div class="grow"><p class="h2">${esc(p.name)}</p><p class="small">+91 ${esc(p.phone)}</p><p class="small">${GLYPH[p.chart.moonS]} ${esc(p.chart.rashi)} rashi · ${esc(p.chart.lagna)} lagna</p></div></div>
     <div class="card"><a class="kv" href="#/onboard/edit"><span>Birth details</span><span class="gold">Edit ›</span></a><a class="kv" href="#/wallet"><span>Wallet and transactions</span><span class="gold" data-bal>${rupee(S.wallet.balance)}</span></a><a class="kv" href="#/chats"><span>Chat history</span><span class="gold">›</span></a></div>
     <div class="card col"><label class="chk"><input type="checkbox" id="ft" ${p.fast_timers ? 'checked' : ''}> Fast demo timers</label><p class="small">For demos: 30 second free trial and 30 second billing minutes on new chats. Off for real users.</p></div>
-    <div class="card"><div class="kv"><span>AI replies</span><span class="${S.meta.ai ? 'ok' : 'gold'}">${S.meta.ai ? 'Live (Claude)' : 'Offline replies'}</span></div><div class="kv"><span>Payments</span><span class="gold">${S.meta.payments === 'razorpay_test' ? 'Razorpay test mode' : 'Built-in test mode'}</span></div><div class="kv"><span>Login</span><span class="gold">Phone OTP (demo, no SMS)</span></div></div>
+    <div class="card"><div class="kv"><span>AI replies</span><span class="${S.meta.ai ? 'ok' : 'gold'}">${S.meta.ai ? 'Live (Claude)' : 'Built-in'}</span></div><div class="kv"><span>Payments</span><span class="gold">${S.meta.payments === 'razorpay_test' ? 'Razorpay test mode' : 'Built-in test mode'}</span></div><div class="kv"><span>Login</span><span class="gold">Phone OTP (demo, no SMS)</span></div></div>
     <button class="btn2" id="out">Log out</button>
     <p class="small" style="text-align:center">Astro demo · AI astrologers give guidance, not professional advice. Tele-MANAS helpline 14416.</p></div>`);
   $('#ft', v).onchange = async e => { try { const r = await api('settings.save', { fast_timers: e.target.checked }); S.profile = r.profile; toast(e.target.checked ? 'Fast timers on for new chats' : 'Fast timers off'); } catch (er) { toast(errText(er)); } };
@@ -598,7 +603,7 @@ sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { S.profile = null;
 // Shared kit for feature modules (web/mod-*.js). Modules register or override routes on ZO.routes
 // and can add ERR messages. First render waits until every module script has loaded.
 window.ZO = { CFG, sb, FN, S, routes, ERR, RASHI, RASHI_EN, GLYPH, INTERESTS, CITIES, ICON,
-  $, esc, rupee, mmss, fmtD, fmtT, fmtDT, avatar, toast, clearTimers, every, api, errText, loadMe, loadAstros, refreshWallet, passOn,
+  $, esc, rupee, mmss, fmtD, fmtT, isLive, fmtDT, avatar, toast, clearTimers, every, api, errText, loadMe, loadAstros, refreshWallet, passOn,
   go, render, renderFatal, skipBirth, birthSkipped, needBirth, setView, topbar, walletPill, openSheet, closeSheet, ask, suggestedAstro, pricingLine, rechargeSheet, payFlow, chartSVG, loadScript };
 if (document.readyState === 'complete') render(); else window.addEventListener('load', render, { once: true });
 })();

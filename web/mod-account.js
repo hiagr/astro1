@@ -174,7 +174,7 @@ Z.routes.settings = async () => {
     <div class="card col"><p class="small">Chart style</p>${seg('chart_style', [['north', 'North Indian'], ['south', 'South Indian']], p.chart_style === 'south' ? 'south' : 'north')}</div>
     <p class="sec">Demo</p>
     <div class="card col">${sw('ft', p.fast_timers, 'Fast demo timers', 'For demos: 30 second free trial and 30 second billing minutes on new chats. Off for real users.')}
-      <div><div class="kv"><span>AI replies</span><span class="${S.meta?.ai ? 'ok' : 'gold'}">${S.meta?.ai ? 'Live (Claude)' : 'Offline replies'}</span></div><div class="kv"><span>Payments</span><span class="gold">${S.meta?.payments === 'razorpay_test' ? 'Razorpay test mode' : 'Built-in test mode'}</span></div><div class="kv"><span>Login</span><span class="gold">Phone OTP (demo, no SMS)</span></div></div></div>
+      <div><div class="kv"><span>AI replies</span><span class="${S.meta?.ai ? 'ok' : 'gold'}">${S.meta?.ai ? 'Live (Claude)' : 'Built-in'}</span></div><div class="kv"><span>Payments</span><span class="gold">${S.meta?.payments === 'razorpay_test' ? 'Razorpay test mode' : 'Built-in test mode'}</span></div><div class="kv"><span>Login</span><span class="gold">Phone OTP (demo, no SMS)</span></div></div></div>
     <p class="sec">Privacy and account</p>
     <div class="card za-list">
       <button class="za-li" id="clr"><span class="za-lic">🗑</span><span class="grow">Clear chat history</span>${chev}</button>
@@ -230,7 +230,7 @@ Z.routes.help = async () => {
     if (txLoaded) return; txLoaded = true;
     const { data } = await Z.sb.from('astro_transactions').select('id,label,amount,direction,kind,created_at').order('created_at', { ascending: false }).limit(20);
     const sel = $('#txs', v); if (!sel) return;
-    sel.innerHTML = `<option value="">None</option>` + (data || []).map(t => `<option value="${esc(t.id)}">${esc(fmtDT(t.created_at))} · ${esc(t.direction === 'failed' ? 'Failed' : rupee(t.amount))} · ${esc(String(t.label).slice(0, 40))}</option>`).join('');
+    sel.innerHTML = `<option value="">None</option>` + (data || []).map(t => `<option value="${esc(t.id)}">${esc(fmtDT(t.created_at))} · ${esc(Z.txCancelled && Z.txCancelled(t) ? 'Cancelled' : t.direction === 'failed' ? 'Failed' : rupee(t.amount))} · ${esc(String(t.label).slice(0, 40))}</option>`).join('');
   };
   v.querySelectorAll('[data-t]').forEach(b => b.onclick = () => {
     type = b.dataset.t; v.querySelectorAll('[data-t]').forEach(x => x.classList.toggle('on', x === b));

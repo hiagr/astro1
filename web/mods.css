@@ -244,3 +244,19 @@
 .zm-wrap{overflow-wrap:anywhere}
 /* ---- onboard: skip ---- */
 .ob-skip{align-self:center;margin-top:4px}
+/* ---- bugfix pass: chat end, wallet cancelled, birth form date, tarot art ---- */
+.dbillb{height:28px;padding:0 10px;font-size:12px;flex-shrink:0}
+.dend:disabled{opacity:.7;cursor:default}
+.cx,.amt.cx,b.cx{color:var(--dim)}
+.zm-ic.cx{color:var(--dim);border-color:var(--line2)}
+.ob-date{position:relative}
+.ob-date .inp{color:transparent}
+.ob-date .inp::-webkit-datetime-edit{color:transparent}
+.ob-date .ob-datev{position:absolute;left:15px;top:50%;transform:translateY(-50%);pointer-events:none;color:var(--ink);font-size:16px}
+.ob-date .ob-datev.ph{color:var(--dim)}
+@media (pointer:fine){.ob-date .inp:focus,.ob-date .inp:focus::-webkit-datetime-edit{color:var(--ink)}.ob-date .inp:focus+.ob-datev{opacity:0}}
+.zm-svg{display:block;width:100%;height:100%}
+.tc:has(.zm-svg){padding:0;background:none;border:0;border-radius:10px;overflow:visible}
+.tc .zm-svg{border-radius:10px;filter:drop-shadow(0 4px 10px rgba(0,0,0,.35))}
+.tc.on .zm-svg{filter:drop-shadow(0 0 8px rgba(245,181,63,.6))}
+.zm-back:has(.zm-svg),.zm-face:has(.zm-svg){padding:0;background:none;border:0;overflow:hidden}

@@ -31,6 +31,14 @@ const IC = {
   share: svg('<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 10.8l7.6-3.6M8.2 13.2l7.6 3.6"/>'),
   more: svg('<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>'),
 };
+// The live chat, only while the session is truly running (active / awaiting consent / locked, not ended).
+const liveChat = () => (Z.isLive ? Z.isLive(S.live) : !!S.live && S.live.status !== 'ended') && S.astroMap[S.live.astrologer_id] ? S.live : null;
+const liveCard = () => { const l = liveChat(); if (!l) return ''; const a = S.astroMap[l.astrologer_id]; return `<a class="card row dlive" href="#/chat/${esc(l.astrologer_id)}">${av(a, 'sm')}<div class="grow"><p class="h2">Chat in progress</p><p class="small">Tap to return to ${esc(a.first_name)}</p></div><span class="btn3">Open</span></a>`; };
+// Ask the server again so a chat that ended elsewhere (or whose End failed) stops showing as live.
+function recheckLive(v, force) {
+  if (!force && !S.live && Date.now() - (S.meAt || 0) < 30000) return Promise.resolve();
+  return Z.loadMe().then(() => { if (!v.isConnected) return; if (!liveChat()) v.querySelectorAll('.dlive').forEach(x => x.remove()); const d = $('#dbdot'); if (d) d.hidden = !S.unread; }).catch(() => {});
+}
 const dateish = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v);
 
 // Last-visit tracking for the Chats unread badge (local only).
@@ -77,6 +85,7 @@ function chatMode(a) {
 }
 async function startSheet(id, opts = {}) {
   const a = S.astroMap[id]; if (!a) return;
+  if (!liveChat()) S.live = null;
   if (S.live && S.live.astrologer_id === id) { pending = opts.question ? { id, q: opts.question } : null; return go('#/chat/' + id); }
   if (isBusy(a)) return busySheet(a, null, opts);
   if (S.live && S.live.astrologer_id !== id) {
@@ -184,7 +193,7 @@ R.home = async () => {
   const v = setView(`<header class="top dhead"><div class="dglyph" aria-hidden="true">${GLYPH[moon]}</div><div class="grow"><p class="dhi">Namaste ${esc(firstName())}</p><p class="dsub">${c.rashi ? esc(RASHI[moon]) + ' rashi · ' : ''}${esc(today)}</p></div>
       ${walletPill()}<a class="ibtn dbell" href="#/notifications" aria-label="Notifications${S.unread ? `, ${S.unread} unread` : ''}">${IC.bell}<i class="ddot" id="dbdot" ${S.unread ? '' : 'hidden'}></i></a></header>
   <div class="scroll">
-    ${S.live && S.astroMap[S.live.astrologer_id] ? `<a class="card row dlive" href="#/chat/${esc(S.live.astrologer_id)}">${av(S.astroMap[S.live.astrologer_id], 'sm')}<div class="grow"><p class="h2">Chat in progress</p><p class="small">Tap to return to ${esc(S.astroMap[S.live.astrologer_id].first_name)}</p></div><span class="btn3">Open</span></a>` : ''}
+    ${liveCard()}
     ${p.chart ? '' : '<a class="card row" href="#/onboard"><div class="grow"><p class="h2">Add your birth details</p><p class="small">Get your Kundli and personal answers from astrologers.</p></div><span class="gold">›</span></a>'}
     <div id="dhero"></div>
     <div><p class="sec">Aaj kya poochna hai?</p><div class="dchips">${quick.map((x, i) => `<button class="dchip" data-qq="${i}"><span class="small gold">${esc(x.area)}</span>${esc(x.q)}</button>`).join('')}</div></div>
@@ -221,8 +230,8 @@ R.home = async () => {
   }
   api('horoscope', { sign: moon, period: 'today' }).then(h => { const l = $('#hL', v); if (l) l.textContent = String(h.text || '').split('. ')[0] + '.'; })
     .catch(() => { const l = $('#hL', v); if (l) l.textContent = 'Tap to read today\'s horoscope.'; });
-  // Keep the bell dot fresh without blocking first paint.
-  if (Date.now() - (S.meAt || 0) > 30000) Z.loadMe().then(() => { const d = $('#dbdot'); if (d) d.hidden = !S.unread; }).catch(() => {});
+  // Keep the bell dot and the "Chat in progress" card fresh without blocking first paint.
+  recheckLive(v);
 };
 
 // ---------- S11 all astrologers ----------
@@ -272,7 +281,7 @@ R.astro = async (id) => {
     ${(a.asks || []).length ? `<p class="sec">People often ask</p><div class="wrap">${a.asks.map((q, i) => `<button class="chip" data-q="${i}">${esc(q)}</button>`).join('')}</div>` : ''}
     <p class="small" style="text-align:center">This is an AI astrologer trained on Vedic astrology, not a human. For guidance only, not medical, legal or financial advice.</p></div>
   <div class="dcta" id="dcta"></div>`);
-  const live = S.live && S.live.astrologer_id === id, mode = chatMode(a);
+  const live = !!liveChat() && S.live.astrologer_id === id, mode = chatMode(a);
   const label = live ? 'Return to chat' : isBusy(a) ? 'Busy · notify me' : { trial: `Start free chat · ${trialLabel()} free`, pass: `Chat · Zo Pass (${passMins()} min left)`, paid: `Chat · ${rupee(rateOf(a))}/min`, low: `Chat · ${rupee(rateOf(a))}/min` }[mode];
   $('#dcta', v).innerHTML = `<button class="btn${isBusy(a) && !live ? ' dmuted' : ''}" id="dstart">${esc(label)}</button>`;
   $('#dstart', v).onclick = () => live ? go('#/chat/' + id) : startSheet(id);
@@ -349,8 +358,9 @@ R.horoscope = async (arg) => {
 // ---------- S19 chats / S35 empty ----------
 R.chats = async () => {
   const v = setView(`${topbar('Chats', false, walletPill())}<div class="scroll">
-    ${S.live && S.astroMap[S.live.astrologer_id] ? `<a class="card row dlive" href="#/chat/${esc(S.live.astrologer_id)}">${av(S.astroMap[S.live.astrologer_id], 'sm')}<div class="grow"><p class="h2">Chat in progress</p><p class="small">Tap to return to ${esc(S.astroMap[S.live.astrologer_id].first_name)}</p></div><span class="btn3">Open</span></a>` : ''}
+    ${liveCard()}
     <div id="inbox"><p class="small">Loading…</p></div></div>`);
+  recheckLive(v);
   let data = [];
   try { const r = await sb.from('astro_messages').select('id,astrologer_id,content,role,created_at,meta').neq('role', 'system').order('id', { ascending: false }).limit(400); data = r.data || []; } catch {}
   const threads = new Map(); data.forEach(m => { if (!threads.has(m.astrologer_id) && S.astroMap[m.astrologer_id]) threads.set(m.astrologer_id, m); });
@@ -369,7 +379,7 @@ R.chats = async () => {
   box.innerHTML = `<div class="card dthreads">${[...threads.values()].map(m => {
     const a = S.astroMap[m.astrologer_id];
     const unread = m.role === 'assistant' && (!seen[m.astrologer_id] || Date.parse(m.created_at) > Date.parse(seen[m.astrologer_id]));
-    const live = S.live && S.live.astrologer_id === m.astrologer_id;
+    const live = liveChat() && S.live.astrologer_id === m.astrologer_id;
     return `<a class="thr${unread ? ' unread' : ''}" href="#/chat/${esc(m.astrologer_id)}">${av(a, 'sm', live)}<div class="grow"><div class="row"><p class="h2 grow one" style="font-size:15px">${esc(a.name)}</p><span class="small">${esc(fmtDT(m.created_at))}</span></div>
       <div class="row"><p class="small one grow">${m.role === 'user' ? 'You: ' : ''}${esc(m.content)}</p>${unread ? '<span class="dbadge" aria-label="Unread">1</span>' : ''}</div></div></a>`;
   }).join('')}</div><a class="btn2" href="#/astrologers">Talk to another astrologer</a>`;
@@ -381,8 +391,8 @@ R.chat = async (arg) => {
   let preset = '';
   if (pending && pending.id === id) { preset = pending.q || ''; pending = null; }
   else if (qs && qs.startsWith('q=')) { try { preset = decodeURIComponent(qs.slice(2)); } catch { preset = qs.slice(2); } }
-  let st = S.live && S.live.astrologer_id === id ? S.live : null;
-  let stAt = Date.now(), sending = false, lastId = 0, endSummary = null, summaryShown = false;
+  let st = liveChat() && S.live.astrologer_id === id ? S.live : null;
+  let stAt = Date.now(), sending = false, lastId = 0, endSummary = null, summaryShown = false, ending = false, endTried = false, lockAuto = null;
   markSeen(id);
   const v = setView(`<header class="chat-top">${'<button class="ibtn" data-back aria-label="Back">' + ICON.back + '</button>'}${av(a, 'sm', !!st)}<div class="grow"><p class="nm">${esc(a.name)}</p><p class="st" id="cst">${st ? 'AI astrologer · online' : 'AI astrologer · chat history'}</p></div><button class="btn3 dend" id="endB" ${st ? '' : 'hidden'}>End</button></header>
     <div class="bill" id="bill" ${st ? '' : 'hidden'}></div>
@@ -401,7 +411,8 @@ R.chat = async (arg) => {
       el.className = 'bub ' + (m.role === 'user' ? 'u' : 'a') + (cliff ? ' dcliff' : '');
       if (cliff) { const k = document.createElement('span'); k.className = 'dck'; k.textContent = '✦ Ek zaroori baat'; el.appendChild(k); }
       el.appendChild(document.createTextNode(m.content));
-      const t = document.createElement('span'); t.className = 'meta'; t.textContent = (m.meta?.offline ? 'offline reply · ' : '') + fmtT(m.created_at || Date.now());
+      const t = document.createElement('span'); t.className = 'meta'; t.textContent = fmtT(m.created_at || Date.now());
+      if (m.meta?.offline) el.dataset.offline = '1'; // kept for debugging only, never shown
       if (m.role === 'assistant' && m.id) {
         el.dataset.mid = m.id;
         const more = document.createElement('button'); more.className = 'dmore'; more.type = 'button'; more.setAttribute('aria-label', 'Report this message'); more.innerHTML = IC.more; more.dataset.rep = m.id;
@@ -447,8 +458,8 @@ R.chat = async (arg) => {
       html = `<span class="grow"><span class="tag">PAID</span><span class="clock">${mmss(elapsed)}</span><span class="small">· ${rupee(rate)}/min</span></span><span class="small">Balance <b data-bal>${rupee(st.balance)}</b> left</span>`;
     }
     else if (st.status === 'active' && st.mode === 'pass') html = `<span class="grow"><span class="tag m">ZO PASS</span><b>${Number(st.pass_minutes) || 0} min</b> left</span><span class="small"><span class="clock">${mmss(st.minute_left - lag)}</span> in this minute</span>`;
-    else if (st.status === 'awaiting_consent') html = `<span class="grow"><span class="tag g">TRIAL OVER</span> Continue only if you want</span>`;
-    else if (st.status === 'locked') html = `<span class="grow"><span class="tag r">PAUSED</span> Low balance, nothing charged</span>`;
+    else if (st.status === 'awaiting_consent') html = `<span class="grow"><span class="tag g">TRIAL OVER</span> Continue only if you want</span><button class="btn3 dbillb" type="button" data-lock>Options</button>`;
+    else if (st.status === 'locked') html = `<span class="grow"><span class="tag r">PAUSED</span> Low balance, nothing charged</span><button class="btn3 dbillb" type="button" data-lock>Options</button>`;
     else html = `<span class="grow"><span class="tag">ENDED</span></span>`;
     el.innerHTML = html;
     const low = st.status === 'active' && st.mode === 'paid' && Number(st.balance) < rate;
@@ -460,18 +471,25 @@ R.chat = async (arg) => {
   };
   const setState = async (ns) => {
     if (!ns) return;
-    const prev = st; st = ns; stAt = Date.now(); S.live = ns.status === 'ended' ? null : ns;
+    const prev = st; st = ns; stAt = Date.now(); S.live = Z.isLive(ns) ? ns : null;
+    if (!Z.isLive(ns) && ns.status !== 'ended') { st = ns = { ...ns, status: 'ended' }; }
     if (S.wallet) { if (ns.balance != null) S.wallet.balance = ns.balance; if (ns.pass_minutes != null) S.wallet.pass_minutes = ns.pass_minutes; }
     renderBill();
     if (!prev || prev.status !== ns.status || prev.minutes_billed !== ns.minutes_billed || (ns.cliffhanger_sent && !prev.cliffhanger_sent)) await loadMsgs();
     if (ns.status === 'ended') return showSummary(ns);
-    if ((ns.status === 'awaiting_consent' || ns.status === 'locked') && !$('#sheetRoot .sheet')) lockSheet();
+    // Never re-open the lock sheet over a confirm/summary sheet or while End is in flight.
+    // Auto-open once per pause; after the user dismisses it, the bill bar's Options button brings it back.
+    if (ns.status === 'active') lockAuto = null;
+    if ((ns.status === 'awaiting_consent' || ns.status === 'locked') && lockAuto !== ns.status && !ending && !summaryShown && !$('#sheetRoot .sheet')) { lockAuto = ns.status; lockSheet(); }
   };
   async function tick() {
-    if (!st || st.status === 'ended') return;
+    if (!st || st.status === 'ended' || ending) return;
     tick.busy = true;
-    try { const r = await api('chat.tick', { session_id: st.session_id }); const c = $('#cst'); if (c && !sending) c.textContent = 'AI astrologer · online'; await setState(r.state); }
-    catch (e) { if (e.code === 'network') { const c = $('#cst'); if (c) c.textContent = 'Reconnecting…'; } }
+    try { const r = await api('chat.tick', { session_id: st.session_id }); if (ending) return; const c = $('#cst'); if (c && !sending) c.textContent = 'AI astrologer · online'; await setState(r.state); }
+    catch (e) {
+      if (e.code === 'network') { const c = $('#cst'); if (c) c.textContent = 'Reconnecting…'; }
+      else if (!ending && !(await stillLive())) { endTried = true; await setState({ ...st, status: 'ended' }); }
+    }
     finally { tick.busy = false; }
   }
   async function send() {
@@ -498,8 +516,34 @@ R.chat = async (arg) => {
   $('#sendB').onclick = send;
   tx.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
   tx.oninput = () => { tx.style.height = 'auto'; tx.style.height = Math.min(120, tx.scrollHeight) + 'px'; updCount(); };
-  const endChat = async () => { try { const r = await api('chat.end', { session_id: st.session_id }); endSummary = r.summary || null; await setState(r.state); } catch (e) { toast(errText(e)); } };
-  $('#endB').onclick = async () => { if (!(await ask('End this chat?', 'You will only be charged for minutes already used.', 'End chat', 'Keep chatting'))) return; endChat(); };
+  // Server truth after a failed call: is this session still running?
+  async function stillLive() {
+    try { await Z.loadMe(); } catch { return true; }
+    return !!(S.live && S.live.session_id === st.session_id);
+  }
+  const endBtn = (busy) => { const b = $('#endB'); if (b) { b.disabled = busy; b.textContent = busy ? 'Ending…' : 'End'; } };
+  async function endChat() {
+    if (ending || summaryShown || !st) return;
+    ending = true; endBtn(true);
+    const c = $('#cst'); if (c) c.textContent = 'Ending chat…';
+    try {
+      const r = await api('chat.end', { session_id: st.session_id });
+      endSummary = r.summary || null; endTried = true;
+      await setState(r.state && r.state.status ? (r.state.status === 'ended' ? r.state : { ...r.state, status: 'ended' }) : { ...st, status: 'ended' });
+    } catch (e) {
+      // Even if End failed, a session the server no longer runs must not stay "in progress".
+      endTried = true;
+      if (!(await stillLive())) await setState({ ...st, status: 'ended' });
+      else { toast(errText(e)); if (c) c.textContent = 'AI astrologer · online'; }
+    } finally { ending = false; if (!summaryShown) endBtn(false); }
+  }
+  $('#endB').onclick = async () => {
+    if (ending || summaryShown) return;
+    const paying = st && st.status === 'active' && st.mode !== 'trial';
+    if (!(await ask('End this chat?', paying ? 'You will only be charged for minutes already used.' : 'Nothing more will be charged.', 'End chat', 'Keep chatting'))) return;
+    endChat();
+  };
+  $('#bill').onclick = e => { if (e.target.closest('[data-lock]') && st && !ending && !summaryShown && (st.status === 'awaiting_consent' || st.status === 'locked')) lockSheet(); };
   $('#dlowAdd').onclick = () => Z.rechargeSheet({ need: Number(st.rate) || rateOf(a), reason: 'Add money so your chat is not paused.', after: () => { refreshWallet().catch(() => {}); tick(); } });
 
   function lockSheet() {
@@ -519,11 +563,11 @@ R.chat = async (arg) => {
 
   async function showSummary(s) {
     if (summaryShown) return; summaryShown = true;
-    Z.clearTimers();
+    Z.clearTimers(); S.live = null;
     $('#endB').hidden = true; qbox.hidden = true; const lb = $('#dlow'); if (lb) lb.hidden = true;
     const cin = $('#cin'); if (cin) cin.hidden = true;
     $('#cst').textContent = 'AI astrologer · chat ended';
-    if (!endSummary) { try { const r = await api('chat.end', { session_id: s.session_id }); endSummary = r.summary || null; } catch {} }
+    if (!endSummary && !endTried) { endTried = true; try { const r = await api('chat.end', { session_id: s.session_id }); endSummary = r.summary || null; } catch {} }
     const sm = endSummary || {};
     const dur = sm.duration_s != null ? Number(sm.duration_s) : (s.started_at ? Math.max(0, (Date.now() - Date.parse(s.started_at)) / 1000) : null);
     const free = sm.free_s != null ? Number(sm.free_s) : null;
