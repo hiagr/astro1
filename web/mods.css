@@ -301,3 +301,11 @@
 @media (prefers-reduced-motion:reduce){.ob-shim{animation:none}.ob-logo{animation:none}}
 .zm-lockcta .btn{max-width:none;width:auto;padding:0 22px;white-space:nowrap}
 .za-pass.on b{font-size:15px;line-height:1.25}
+/* ---- r4: offline dots, dosh caveat, horoscope skeleton ---- */
+html.zo-offline .av .dot,html.zo-offline .av .dot.busy{background:#6E6680}
+.tag.zm-maybe{background:#3A2A12;color:var(--gold);border:1px solid #6B4A1E}
+.zm-dcav{color:#FFE7BF}
+.zm-dcav .link{padding:0;font-size:inherit;display:inline;min-height:0}
+.dskel{display:block;height:10px;margin:4px 0;border-radius:5px;width:88%;background:linear-gradient(90deg,rgba(233,221,255,.14) 25%,rgba(233,221,255,.32) 50%,rgba(233,221,255,.14) 75%);background-size:200% 100%;animation:dskel 1.3s linear infinite}
+@keyframes dskel{from{background-position:150% 0}to{background-position:-50% 0}}
+@media (prefers-reduced-motion:reduce){.dskel{animation:none}}

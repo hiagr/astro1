@@ -209,9 +209,48 @@ function reportSheet(messageId) {
   };
 }
 
+// ---------- horoscope cache (Home card + S13) ----------
+// localStorage keeps the last answer per sign + period + local date, so Home paints the line instantly on launch;
+// a fresh copy is always fetched in the background. One request per key at a time (Home can re-render meanwhile).
+const HORO_KEY = 'zo-horo-cache';
+const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const horoKey = (sign, period) => `${sign}|${period}|${localDay()}`;
+const horoLine = h => { const t = String(h?.text || '').split('. ')[0]; return t ? t.replace(/\.?$/, '.') : ''; };
+function horoCached(sign, period) {
+  const c = lsGet(HORO_KEY, null), h = c && typeof c === 'object' ? c[horoKey(sign, period)] : null;
+  return h && typeof h === 'object' && typeof h.text === 'string' && h.text ? h : null;
+}
+function horoStore(sign, period, h) {
+  if (!h || typeof h.text !== 'string' || !h.text) return;
+  const day = '|' + localDay(), c = lsGet(HORO_KEY, null), out = {};
+  if (c && typeof c === 'object') for (const [k, x] of Object.entries(c)) if (k.endsWith(day)) out[k] = x; // drop older days
+  out[horoKey(sign, period)] = h; lsSet(HORO_KEY, out);
+}
+const horoInflight = new Map();
+function fetchHoro(sign, period) {
+  const k = horoKey(sign, period);
+  if (horoInflight.has(k)) return horoInflight.get(k);
+  const p = api('horoscope', { sign, period }).then(h => { horoStore(sign, period, h); horoMem.set(sign + '|' + period, h); return h; })
+    .finally(() => horoInflight.delete(k));
+  horoInflight.set(k, p); return p;
+}
+const horoMem = new Map(); // fetched this session (fresh)
+// Cold start: Home needs `me` before it knows the sign, so ask for the last known sign's horoscope right away,
+// in parallel with `me`. Only with a stored session (an anonymous call would 401). Home reuses this request.
+const HORO_SIGN = 'zo-horo-sign';
+(() => {
+  const sign = lsGet(HORO_SIGN, null);
+  if (!Number.isInteger(sign) || sign < 0 || sign > 11) return;
+  Promise.resolve().then(() => sb.auth.getSession()).then(r => { if (r && r.data && r.data.session) fetchHoro(sign, 'today').catch(() => {}); }).catch(() => {});
+})();
+
 // ---------- S10 home ----------
 R.home = async () => {
   const p = S.profile, c = p.chart || {}, moon = Number.isFinite(+c.moonS) ? +c.moonS : 0;
+  // Horoscope first: its request goes out before anything else on Home, and a cached copy paints at once.
+  const horoP = fetchHoro(moon, 'today'), horoHit = horoCached(moon, 'today');
+  lsSet(HORO_SIGN, moon);
+  horoP.catch(() => {});
   const today = new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
   const quick = quickQuestions(4);
   const online = [...S.astros].sort((x, y) => isBusy(x) - isBusy(y));
@@ -223,7 +262,7 @@ R.home = async () => {
     ${p.chart ? '' : '<a class="card row" href="#/onboard"><div class="grow"><p class="h2">Add your birth details</p><p class="small">Get your Kundli and personal answers from astrologers.</p></div><span class="gold">›</span></a>'}
     <div id="dhero"></div>
     <div><p class="sec">Aaj kya poochna hai?</p><div class="dchips">${quick.map((x, i) => `<button class="dchip" data-qq="${i}"><span class="small gold">${esc(x.area)}</span>${esc(x.q)}</button>`).join('')}</div></div>
-    <a class="zcard" href="#/horoscope/${moon}"><div class="gly">${GLYPH[moon]}</div><div class="grow"><p class="small" style="color:#E9DDFF">${esc(RASHI[moon])} · ${esc(RASHI_EN[moon])}</p><p class="h2">Today's horoscope</p><p class="small" id="hL" style="color:#E9DDFF">Loading…</p></div></a>
+    <a class="zcard" href="#/horoscope/${moon}"><div class="gly">${GLYPH[moon]}</div><div class="grow"><p class="small" style="color:#E9DDFF">${esc(RASHI[moon])} · ${esc(RASHI_EN[moon])}</p><p class="h2">Today's horoscope</p><p class="small" id="hL" style="color:#E9DDFF"${horoHit ? '' : ' aria-busy="true" aria-label="Loading horoscope"'}>${horoHit ? esc(horoLine(horoHit)) : '<span class="dskel"></span>'}</p></div></a>
     <div><p class="sec">Online astrologers <a href="#/astrologers">See all</a></p>
     <div class="hs">${online.map(a => `<a class="mini${isBusy(a) ? ' dbusy' : ''}" href="#/astro/${esc(a.id)}">${av(a)}<span class="nm">${esc(a.first_name)}</span><span class="small">${isBusy(a) ? 'Busy' : esc(a.short)}</span></a>`).join('')}</div></div>
     <div class="dtiles"><a class="tile" href="#/tarot"><span class="ic">🂠</span>Tarot reading<span class="small">Pick 3 cards</span></a><a class="tile" href="#/kundli"><span class="ic">✦</span>Your Kundli<span class="small">Chart, dasha, dosh</span></a></div>
@@ -254,8 +293,8 @@ R.home = async () => {
         <div class="row">${a ? av(a, 'sm', false) : ''}<p class="small grow">${a ? `Predicted by ${esc(a.first_name)}` : 'Saved prediction'}</p><span class="gold small">View all ›</span></div></a>`;
     }).catch(() => {});
   }
-  api('horoscope', { sign: moon, period: 'today' }).then(h => { const l = $('#hL', v); if (l) l.textContent = String(h.text || '').split('. ')[0] + '.'; })
-    .catch(() => { const l = $('#hL', v); if (l) l.textContent = 'Tap to read today\'s horoscope.'; });
+  horoP.then(h => { const l = $('#hL', v); if (l) { l.textContent = horoLine(h); l.removeAttribute('aria-busy'); l.removeAttribute('aria-label'); } })
+    .catch(() => { const l = $('#hL', v); if (l && !horoHit) { l.textContent = 'Tap to read today\'s horoscope.'; l.removeAttribute('aria-busy'); l.removeAttribute('aria-label'); } });
   // Keep the bell dot and the "Chat in progress" card fresh without blocking first paint.
   recheckLive(v);
 };
@@ -356,7 +395,9 @@ R.horoscope = async (arg) => {
     const hb = $('#hb', v); hb.innerHTML = '<div class="boot" style="padding:40px"><div class="spin"></div></div>';
     const key = sign + '|' + period;
     try {
-      const h = horoCache.get(key) || await api('horoscope', { sign, period });
+      let h = horoMem.get(key) || horoCache.get(key) || horoCached(sign, period);
+      if (h && !horoMem.has(key)) fetchHoro(sign, period).catch(() => {}); // painted from cache: refresh quietly
+      if (!h) h = await fetchHoro(sign, period);
       horoCache.set(key, h);
       if (sign + '|' + period !== key) return; // user switched tab/sign while loading
       cur = { h, sign, period };

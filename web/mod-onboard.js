@@ -55,42 +55,60 @@ async function syncLangToProfile() {
 Z.getLang = getLang;
 
 // ---------- S33 connection-lost banner ----------
-let netDown = false;
+// "Timer paused" only while a chat can actually bill; otherwise a plain note. While offline, <html> carries
+// .zo-offline so every presence dot turns neutral (CSS), and they come back without a re-render.
+let netDown = false, onlineAt = 0, probeT = 0;
+const chatLive = () => { try { const l = Z.S && Z.S.live; return !!(Z.isLive ? Z.isLive(l) : l && l.status !== 'ended'); } catch { return false; } };
+const netText = () => chatLive() ? 'No internet · timer paused · you won\'t be charged' : 'No internet. Showing saved data.';
 function banner(show) {
   const app = $('#app'); if (!app) return;
   let b = $('#zoNet');
   if (show) {
     if (!b) {
       b = document.createElement('div'); b.id = 'zoNet'; b.className = 'ob-net'; b.setAttribute('role', 'alert');
-      b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0M12 19h.01M3 3l18 18"/></svg><span class="grow">No internet · timer paused · you won\'t be charged</span><button class="ob-net-r" type="button">Retry</button>';
+      b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0M12 19h.01M3 3l18 18"/></svg><span class="grow ob-net-t"></span><button class="ob-net-r" type="button">Retry</button>';
       app.insertBefore(b, app.firstChild);
-      $('.ob-net-r', b).onclick = () => { if (navigator.onLine !== false) Z.render(); };
+      $('.ob-net-r', b).onclick = () => { probe(); if (navigator.onLine !== false) Z.render(); };
     }
+    const t = $('.ob-net-t', b), txt = netText(); if (t.textContent !== txt) t.textContent = txt;
     b.hidden = false;
   } else if (b) b.hidden = true;
 }
 function setNet(down) {
-  if (down === netDown) return;
+  if (down === netDown) { if (down) banner(true); return; } // refresh the wording (a chat may have started or ended)
   netDown = down; banner(down);
-  if (!down) Z.toast('Back online');
+  document.documentElement.classList.toggle('zo-offline', down);
+  clearInterval(probeT); probeT = 0;
+  if (down) probeT = setInterval(probe, 5000); // WebViews do not always fire 'online': check for ourselves
+  else { onlineAt = Date.now(); Z.toast('Back online'); }
+}
+// Cheap public request; any HTTP answer at all means we are connected again.
+function probe() {
+  if (!netDown || !Z.FN || navigator.onLine === false) return;
+  realFetch(Z.FN, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: Z.CFG.supabaseKey, Authorization: 'Bearer ' + Z.CFG.supabaseKey }, body: JSON.stringify({ action: 'config' }) })
+    .then(() => setNet(false), () => {});
 }
 window.addEventListener('offline', () => setNet(true));
-window.addEventListener('online', () => setNet(false));
+window.addEventListener('online', () => { onlineAt = Date.now(); setNet(false); });
+window.addEventListener('hashchange', () => { if (netDown) setTimeout(() => banner(true), 0); });
 if (navigator.onLine === false) setTimeout(() => setNet(true), 0);
 // Every astro-api / supabase call goes through window.fetch at call time; watch it for network failures.
+// A request that was already in flight when the connection came back may still fail: that must not re-show the banner.
 const realFetch = window.fetch.bind(window);
 window.fetch = async (input, init) => {
   const url = typeof input === 'string' ? input : (input && input.url) || '';
   const ours = Z.CFG && url.startsWith(Z.CFG.supabaseUrl);
+  const t0 = Date.now();
   try {
     const r = await realFetch(input, init);
-    if (ours && netDown && navigator.onLine !== false) setNet(false);
+    if (ours && netDown) setNet(false);
     return r;
   } catch (e) {
-    if (ours && !(e && e.name === 'AbortError')) setNet(true);
+    if (ours && !(e && e.name === 'AbortError') && (t0 > onlineAt || navigator.onLine === false)) setNet(true);
     throw e;
   }
 };
+Z.netBanner = () => { if (netDown) banner(true); };
 Z.netDown = () => netDown;
 
 // ---------- config + S36 ----------

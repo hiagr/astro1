@@ -118,11 +118,15 @@ Z.routes.kundli = async (arg) => {
     dosh: () => {
       const D = c.dosh;
       const items = [['mangal', 'Mangal dosh'], ['kaal_sarp', 'Kaal Sarp dosh'], ['sade_sati', 'Shani Sade Sati']];
-      const cards = (src, notes = true) => items.map(([k, l]) => { const x = (src || {})[k] || {}; return `<div class="card col"><div class="row"><p class="h2 grow">${l}</p>${x.present ? '<span class="tag r">Found</span>' : '<span class="tag g">Not found</span>'}</div>${x.phase ? `<p class="small gold">Phase: ${esc(x.phase)}</p>` : ''}${notes ? `<p class="mut">${esc(x.note || '')}</p>` : ''}</div>`; }).join('');
+      // Mangal dosh is read from Lagna houses, so with an unknown birth time it is only "Possible", never certain.
+      const unsure = k => k === 'mangal' && tobUnknown;
+      const caveat = '<p class="small zm-dcav">Birth time unknown, so this is approximate. <button class="link" data-addtob>Add birth time</button> for a sure answer.</p>';
+      const tagOf = (k, x) => !x.present ? '<span class="tag g">Not found</span>' : unsure(k) ? '<span class="tag zm-maybe">Possible</span>' : '<span class="tag r">Found</span>';
+      const cards = (src, notes = true) => items.map(([k, l]) => { const x = (src || {})[k] || {}; return `<div class="card col"><div class="row"><p class="h2 grow">${l}</p>${tagOf(k, x)}</div>${x.phase ? `<p class="small gold">Phase: ${esc(x.phase)}</p>` : ''}${unsure(k) ? caveat : ''}${notes && !(unsure(k) && x.present) ? `<p class="mut">${esc(x.note || '')}</p>` : ''}</div>`; }).join('');
       if (!passOn() && D) {
-        const found = items.filter(([k]) => D[k]?.present).map(([, l]) => l);
+        const found = items.filter(([k]) => D[k]?.present).map(([k, l]) => unsure(k) ? `possible ${l}` : l);
         const fake = '<div class="card col"><p class="h2">What it means for you</p><p class="mut">Asar, kab tak rahega, aur kin cheezon par dhyan dena hai.</p></div><div class="card col"><p class="h2">Simple remedies</p><p class="mut">Ghar par kiye ja sakne wale aasaan upay. No paid pujas.</p></div>';
-        return cards(D, false) + lockBox(found.length ? `What ${found.join(' and ')} means for you` : 'Detailed effects and remedies', fake, 'Effects, timing and simple remedies for your chart') + pandit;
+        return cards(D, false) + lockBox(found.length ? `What ${found.length === 1 && /^possible /.test(found[0]) ? 'a ' : ''}${found.join(' and ')} means for you` : 'Detailed effects and remedies', fake, 'Effects, timing and simple remedies for your chart') + pandit;
       }
       if (!D) return `<div class="card empty">Dosh analysis is being prepared for your chart. Ask Pandit ji meanwhile.</div>${pandit}`;
       return cards(D) + `<p class="small">A dosh is not a curse. Pandit ji can explain what it means for you, with simple remedies. No paid pujas.</p>${pandit}`;
@@ -130,7 +134,7 @@ Z.routes.kundli = async (arg) => {
   };
   const draw = () => {
     const kb = $('#kb', v); kb.innerHTML = head + body[tab]() + (tab === 'chart' ? pandit : '');
-    const add = $('#kAdd', kb); if (add) add.onclick = () => Z.editBirth();
+    kb.querySelectorAll('#kAdd, [data-addtob]').forEach(b => b.onclick = () => Z.editBirth());
     kb.querySelectorAll('[data-st]').forEach(b => b.onclick = async () => {
       const ns = b.dataset.st; if (ns === style) return; style = ns; draw();
       try { const r = await api('settings.save', { chart_style: ns }); if (r?.profile) S.profile = { ...S.profile, ...r.profile }; else S.profile.chart_style = ns; }
@@ -600,20 +604,20 @@ Z.routes.pass = async () => {
   await Z.refreshWallet();
   const w = S.wallet || {}, on = passOn(), P = price('pass'), T = price('tarot'), [lo, hi] = rateRange();
   const inr = n => '₹' + Number(n).toLocaleString('en-IN');
-  const range = (a, b) => a === b ? inr(a) : `${inr(a)}–${Number(b).toLocaleString('en-IN')}`;
-  const chatLo = PASS_MIN * lo, chatHi = PASS_MIN * hi, tarotV = PASS_TAROT * T, valLo = chatLo + tarotV, valHi = chatHi + tarotV;
+  // Single numbers, priced at the highest astrologer rate: what the pass can be worth when used in full.
+  const upTo = lo === hi ? '' : 'up to ', chatV = PASS_MIN * hi, tarotV = PASS_TAROT * T, worth = chatV + tarotV, save = Math.max(0, worth - P);
   const rows = [['Chat with astrologers', rateRangeTxt(), `${PASS_MIN} minutes included`], ['Tarot readings', `${rupee(T)} each (first free)`, `${PASS_TAROT} readings included`], ['Kundli', 'Chart, planets, current dasha, dosh check', 'Plus full dasha timeline, dosh effects and remedies'], ['Validity', '-', '30 days'], ['Auto-renew', '-', 'Never']];
   const cta = on ? `Extend · ${rupee(P)} for 30 days` : `Get Zo Pass · ${rupee(P)}`;
   const v = setView(`${topbar('Zo Pass')}<div class="scroll">
     <div class="zp zm-passhero"><div class="grow"><p class="t">ZO PASS</p><p class="small" style="color:#FFE7BF">${PASS_MIN} chat minutes · ${PASS_TAROT} Tarot · full Kundli</p></div><div style="text-align:right"><p class="p">${rupee(P)}</p><span class="small">/30 days</span></div></div>
     ${on ? `<div class="card col zm-active"><div class="row"><span class="tag g">ACTIVE</span><p class="h2 grow" style="font-size:15px">Valid till ${esc(fmtD(w.pass_until))}</p></div><div class="kv"><span>Chat minutes left</span><span>${esc(w.pass_minutes)}</span></div><div class="kv"><span>Tarot readings left</span><span>${esc(w.pass_tarot)}</span></div><p class="small">Extending adds 30 days from ${esc(fmtD(w.pass_until))}, plus ${PASS_MIN} minutes and ${PASS_TAROT} Tarot.</p></div>` : ''}
     <div class="card col zm-save"><p class="small gold">THE MATH</p>
-      <div class="kv"><span>${PASS_MIN} chat minutes<br><small class="mut">at ${esc(rateRangeTxt())} from wallet</small></span><span>${esc(range(chatLo, chatHi))}</span></div>
-      <div class="kv"><span>${PASS_TAROT} Tarot readings<br><small class="mut">at ${esc(rupee(T))} each</small></span><span>${esc(inr(tarotV))}</span></div>
+      <div class="kv"><span>${PASS_MIN} min at ${upTo}${esc(rupee(hi))}/min</span><span>${esc(inr(chatV))}</span></div>
+      <div class="kv"><span>${PASS_TAROT} Tarot at ${esc(rupee(T))} each</span><span>${esc(inr(tarotV))}</span></div>
       <div class="kv"><span>Full Kundli: dasha timeline, dosh remedies</span><span>Included</span></div>
-      <div class="kv zm-savetot"><span>Value from wallet</span><span><s>${esc(range(valLo, valHi))}</s></span></div>
+      <div class="kv zm-savetot"><span>Total from wallet</span><span><s>${esc(inr(worth))}</s></span></div>
       <div class="kv zm-savepay"><span>Zo Pass</span><span>${esc(rupee(P))}</span></div>
-      <p class="zm-saveline">Save ${esc(range(Math.max(0, valLo - P), Math.max(0, valHi - P)))} when you use it all · minutes work with every astrologer</p></div>
+      <p class="zm-saveline">Worth ${upTo}${esc(inr(worth))} · save ${esc(inr(save))}</p><p class="small" style="text-align:center">When you use it all · minutes work with every astrologer</p></div>
     <div class="card zm-cmp"><div class="zm-cr zm-ch"><span></span><span>Free</span><span class="gold">Zo Pass</span></div>${rows.map(([k, a, b]) => `<div class="zm-cr"><span>${esc(k)}</span><span>${esc(a)}</span><span>${esc(b)}</span></div>`).join('')}</div>
     <p class="small" style="text-align:center">One-time payment, GST included. No auto-renew, no hidden debits. Test mode: no real money moves.</p></div>
   <div class="zm-passcta"><button class="btn" id="buy">${cta}</button><p class="small" style="text-align:center">${on ? `Till ${esc(fmtD(new Date(new Date(w.pass_until).getTime() + 30 * 864e5).toISOString()))} after extending` : `${PASS_MIN} min + ${PASS_TAROT} Tarot for 30 days · no auto-renew`}</p></div>`);
