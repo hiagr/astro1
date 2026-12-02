@@ -1,0 +1,11 @@
+{
+  "appId": "app.zoastro.demo",
+  "appName": "Zo Astro",
+  "webDir": "web",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#0F061D"
+  }
+}

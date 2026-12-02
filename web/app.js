@@ -1,0 +1,565 @@
+/* Zo Astro web client. Vanilla JS, hash router, Supabase for auth + reads, astro-api edge function for every write. */
+(() => {
+'use strict';
+const CFG = window.ZO_CONFIG;
+const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'zoastro-auth' } });
+const FN = CFG.supabaseUrl + '/functions/v1/astro-api';
+
+const RASHI = ['Mesh','Vrishabh','Mithun','Kark','Simha','Kanya','Tula','Vrishchik','Dhanu','Makar','Kumbh','Meen'];
+const RASHI_EN = ['Aries','Taurus','Gemini','Cancer','Leo','Virgo','Libra','Scorpio','Sagittarius','Capricorn','Aquarius','Pisces'];
+const GLYPH = ['♈','♉','♊','♋','♌','♍','♎','♏','♐','♑','♒','♓'];
+const INTERESTS = ['Love','Marriage timing','Breakup / Ex','Career','Job change','Money','Business','Family','Health','Studies','Foreign settlement'];
+const CITIES = ['Delhi','Mumbai','Bengaluru','Kolkata','Chennai','Hyderabad','Pune','Ahmedabad','Jaipur','Lucknow','Patna','Bhopal','Indore','Chandigarh','Gurugram','Noida','Kanpur','Surat','Nagpur','Varanasi','Agra','Gorakhpur','Ranchi','Dehradun','Guwahati','Bhubaneswar','Kochi','Amritsar','Ludhiana','Meerut','Prayagraj','Ghaziabad','Faridabad','Vadodara','Rajkot','Coimbatore','Visakhapatnam','Thiruvananthapuram','Mysuru','Jodhpur','Udaipur','Raipur','Jammu','Srinagar','Shimla'];
+const ERR = {
+  invalid_phone: 'Enter a valid 10 digit Indian mobile number.', too_many_otps: 'Too many OTP requests. Try again later.',
+  otp_wrong: 'Wrong OTP. Check and try again.', otp_expired: 'OTP expired. Request a new one.', otp_locked: 'Too many wrong attempts. Request a new OTP.',
+  otp_not_requested: 'Request an OTP first.', name_required: 'Enter your name.', dob_invalid: 'Enter a valid date of birth.',
+  tob_required: 'Enter your birth time, or tick "I don\'t know my birth time".', place_required: 'Enter your birth place.',
+  need_recharge: 'Not enough balance.', not_signed_in: 'Please sign in again.', profile_required: 'Add your birth details first.',
+  network: 'No connection. Check your internet and retry.', server_error: 'Something went wrong on our side. Please retry.',
+};
+
+// ---------- state ----------
+const S = { user: null, profile: null, wallet: null, astros: [], astroMap: {}, meta: {}, live: null, route: '', timers: [] };
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const rupee = n => '₹' + Number(n || 0).toLocaleString('en-IN');
+const mmss = s => { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const fmtD = d => { if (!d) return ''; const x = new Date(d.length === 10 ? d + 'T00:00:00' : d); return isNaN(x) ? d : x.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }); };
+const fmtT = d => new Date(d).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+const fmtDT = d => new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+const avatar = (id, cls = '', online = true) => `<div class="av ${cls}"><img src="img/${esc(id)}.jpg" alt="" loading="lazy">${online ? '<span class="dot"></span>' : ''}</div>`;
+const ICON = {
+  back: '<svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>',
+  close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  send: '<svg viewBox="0 0 24 24"><path d="M3 20l18-8L3 4v6l12 2-12 2z"/></svg>',
+  wallet: '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M16 12h2M3 9h18"/></svg>',
+};
+
+function toast(t, ms = 2600) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, ms); }
+function clearTimers() { S.timers.forEach(t => clearInterval(t)); S.timers = []; }
+function every(ms, fn) { const t = setInterval(fn, ms); S.timers.push(t); return t; }
+
+async function api(action, payload = {}) {
+  const { data: { session } } = await sb.auth.getSession();
+  let r;
+  try {
+    r = await fetch(FN, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: CFG.supabaseKey, Authorization: 'Bearer ' + (session?.access_token || CFG.supabaseKey) }, body: JSON.stringify({ action, ...payload }) });
+  } catch { const e = new Error('network'); e.code = 'network'; throw e; }
+  let j = {}; try { j = await r.json(); } catch {}
+  if (!r.ok) { const e = new Error(j.error || 'server_error'); e.code = j.error || 'server_error'; e.data = j; e.status = r.status; if (r.status === 401 && action !== 'otp.verify') { await sb.auth.signOut(); go('#/login'); } throw e; }
+  return j;
+}
+const errText = e => ERR[e.code] || e.message || ERR.server_error;
+
+async function loadMe() {
+  const me = await api('me');
+  S.profile = me.profile; S.wallet = me.wallet; S.live = me.session && me.session.status !== 'ended' ? me.session : null;
+  S.meta = { ai: me.ai_live, payments: me.payments, pricing: me.pricing };
+  return me;
+}
+async function loadAstros() {
+  if (S.astros.length) return;
+  const { data, error } = await sb.from('astro_astrologers').select('*').order('sort');
+  if (error) throw error;
+  S.astros = data; S.astroMap = Object.fromEntries(data.map(a => [a.id, a]));
+}
+async function refreshWallet() {
+  const { data } = await sb.from('astro_wallets').select('*').single();
+  if (data) S.wallet = data;
+  document.querySelectorAll('[data-bal]').forEach(e => e.textContent = rupee(S.wallet?.balance));
+}
+const passOn = () => S.wallet?.pass_until && new Date(S.wallet.pass_until) > new Date();
+
+// ---------- router ----------
+const routes = {};
+function go(h) { if (location.hash === h) render(); else location.hash = h; }
+async function render() {
+  clearTimers(); closeSheet();
+  const h = location.hash || '#/home';
+  const [, name, arg] = h.match(/^#\/([^/]*)\/?(.*)$/) || [, 'home', ''];
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session && name !== 'login') return go('#/login');
+  if (session && !S.profile && name !== 'login') {
+    try { await Promise.all([loadMe(), loadAstros()]); } catch (e) { return renderFatal(e); }
+  }
+  if (session && S.profile && !S.profile.chart && !['onboard', 'login'].includes(name)) return go('#/onboard');
+  S.route = name;
+  const tabbed = ['home', 'chats', 'kundli', 'tarot', 'profile'].includes(name);
+  $('#tabs').hidden = !tabbed;
+  document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === name));
+  const fn = routes[name] || routes.home;
+  try { await fn(decodeURIComponent(arg || '')); } catch (e) { console.error(e); renderFatal(e); }
+}
+function renderFatal(e) {
+  $('#view').innerHTML = `<div class="boot"><p>${esc(errText(e))}</p><button class="btn3" id="retry">Retry</button></div>`;
+  $('#retry').onclick = () => { S.profile = null; render(); };
+}
+window.addEventListener('hashchange', render);
+const setView = html => { const v = $('#view'); v.innerHTML = html; return v; };
+const topbar = (title, back = true, right = '') => `<header class="top">${back ? `<button class="ibtn" data-back aria-label="Back">${ICON.back}</button>` : ''}<h1>${esc(title)}</h1>${right}</header>`;
+const walletPill = () => `<a class="wpill" href="#/wallet" aria-label="Wallet">${ICON.wallet.replace('<svg', '<svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"')}<b data-bal>${rupee(S.wallet?.balance)}</b></a>`;
+document.addEventListener('click', e => { if (e.target.closest('[data-back]')) { history.length > 1 ? history.back() : go('#/home'); } });
+
+// ---------- sheets ----------
+function openSheet(html, onClose) {
+  const root = $('#sheetRoot');
+  root.innerHTML = `<div class="scrim" data-close></div><div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`;
+  root.onclick = e => { if (e.target.matches('[data-close]')) { closeSheet(); onClose && onClose(); } };
+  return $('.sheet', root);
+}
+function closeSheet() { const r = $('#sheetRoot'); if (r) r.innerHTML = ''; }
+
+// ---------- login ----------
+routes.login = async () => {
+  const { data: { session } } = await sb.auth.getSession();
+  if (session) return go('#/home');
+  let phone = '';
+  const v = setView(`<div class="scroll">
+    <div class="hero"><img class="logo" src="img/icon-192.png" alt=""><div class="ttl">ZO ASTRO</div><p class="mut">Talk to AI astrologers. Kundli, daily horoscope and Tarot.</p></div>
+    <div id="step"></div>
+    <p class="small" style="text-align:center">Demo build. Payments run in test mode and never move real money.</p></div>`);
+  const step = $('#step', v);
+  const phoneStep = () => {
+    step.innerHTML = `<div class="col card"><p class="h2">Login with mobile</p>
+      <div class="fld"><label for="ph">Mobile number</label><div class="phone-in"><span class="cc">+91</span><input id="ph" class="inp" inputmode="numeric" autocomplete="tel-national" maxlength="10" placeholder="98XXXXXXXX" value="${esc(phone)}"></div><p class="err-t" id="e" hidden></p></div>
+      <button class="btn" id="go">Get OTP</button></div>`;
+    const ph = $('#ph'); ph.focus();
+    const submit = async () => {
+      phone = ph.value.replace(/\D/g, ''); const b = $('#go'); b.disabled = true; b.textContent = 'Sending…';
+      try { const r = await api('otp.request', { phone }); otpStep(r.demo_code); }
+      catch (e) { const er = $('#e'); er.textContent = errText(e); er.hidden = false; ph.classList.add('err'); b.disabled = false; b.textContent = 'Get OTP'; }
+    };
+    $('#go').onclick = submit; ph.onkeydown = e => { if (e.key === 'Enter') submit(); };
+  };
+  const otpStep = demo => {
+    step.innerHTML = `<div class="col card"><p class="h2">Enter OTP</p><p class="mut">Sent to +91 ${esc(phone)} · <button class="link" id="chg">Change</button></p>
+      ${demo ? `<div class="demo"><span class="grow">Demo mode: no SMS is sent. Your OTP is</span><b>${esc(demo)}</b><button class="btn3" id="fill">Fill</button></div>` : ''}
+      <div class="otp">${[0,1,2,3,4,5].map(i => `<input inputmode="numeric" maxlength="1" aria-label="Digit ${i + 1}" data-i="${i}">`).join('')}</div>
+      <p class="err-t" id="e" hidden></p>
+      <button class="btn" id="ver">Verify and continue</button>
+      <button class="link" id="resend" disabled>Resend OTP in <span id="cd">30</span>s</button></div>`;
+    const ins = [...step.querySelectorAll('.otp input')]; ins[0].focus();
+    ins.forEach((inp, i) => {
+      inp.oninput = () => { inp.value = inp.value.replace(/\D/g, '').slice(-1); if (inp.value && ins[i + 1]) ins[i + 1].focus(); if (ins.every(x => x.value)) verify(); };
+      inp.onkeydown = e => { if (e.key === 'Backspace' && !inp.value && ins[i - 1]) ins[i - 1].focus(); };
+      inp.onpaste = e => { const t = (e.clipboardData.getData('text') || '').replace(/\D/g, '').slice(0, 6); if (t.length === 6) { e.preventDefault(); t.split('').forEach((c, k) => ins[k].value = c); verify(); } };
+    });
+    if (demo) $('#fill').onclick = () => { demo.split('').forEach((c, k) => ins[k].value = c); verify(); };
+    $('#chg').onclick = phoneStep;
+    let cd = 30; const t = every(1000, () => { cd--; const c = $('#cd'); if (c) c.textContent = cd; if (cd <= 0) { clearInterval(t); const r = $('#resend'); if (r) { r.disabled = false; r.textContent = 'Resend OTP'; } } });
+    $('#resend').onclick = async () => { try { const r = await api('otp.request', { phone }); otpStep(r.demo_code); toast('New OTP sent'); } catch (e) { toast(errText(e)); } };
+    let busy = false;
+    async function verify() {
+      if (busy) return; busy = true; const b = $('#ver'); b.disabled = true; b.textContent = 'Verifying…';
+      try {
+        const r = await api('otp.verify', { phone, code: ins.map(x => x.value).join('') });
+        await sb.auth.setSession({ access_token: r.session.access_token, refresh_token: r.session.refresh_token });
+        S.profile = null; go(r.is_new ? '#/onboard' : '#/home');
+      } catch (e) { const er = $('#e'); er.textContent = errText(e) + (e.data?.attempts_left != null ? ` ${e.data.attempts_left} attempts left.` : ''); er.hidden = false; ins.forEach(x => x.value = ''); ins[0].focus(); b.disabled = false; b.textContent = 'Verify and continue'; busy = false; }
+    }
+    $('#ver').onclick = verify;
+  };
+  phoneStep();
+};
+
+// ---------- onboarding / edit birth details ----------
+routes.onboard = async (mode) => {
+  const p = S.profile || {}; const editing = mode === 'edit';
+  const sel = new Set(p.interests || []); let gender = p.gender || '';
+  const v = setView(`${editing ? topbar('Birth details') : '<header class="top"><h1>Your birth details</h1></header>'}<div class="scroll">
+    ${editing ? '' : '<p class="mut">Your Kundli is made from these. Astrologers use it to answer you. You can change them later.</p>'}
+    <div class="fld"><label for="nm">Full name</label><input id="nm" class="inp" autocomplete="name" maxlength="40" value="${esc(p.name || '')}"></div>
+    <div class="fld"><label>Gender</label><div class="seg">${['female', 'male', 'other'].map(g => `<button type="button" class="chip${gender === g ? ' on' : ''}" data-g="${g}">${g[0].toUpperCase() + g.slice(1)}</button>`).join('')}</div></div>
+    <div class="fld"><label for="dob">Date of birth</label><input id="dob" class="inp" type="date" min="1920-01-01" max="${new Date().toISOString().slice(0, 10)}" value="${esc(p.dob || '')}"></div>
+    <div class="fld"><label for="tob">Time of birth</label><input id="tob" class="inp" type="time" value="${esc((p.tob || '').slice(0, 5))}" ${p.tob_unknown ? 'disabled' : ''}>
+      <label class="chk"><input type="checkbox" id="tu" ${p.tob_unknown ? 'checked' : ''}> I don't know my birth time</label></div>
+    <div class="fld"><label for="pob">Place of birth</label><input id="pob" class="inp" list="cities" autocomplete="off" placeholder="City, e.g. Lucknow" value="${esc(p.place || '')}"><datalist id="cities">${CITIES.map(c => `<option value="${c}">`).join('')}</datalist></div>
+    <div class="fld"><label>What's on your mind? (optional)</label><div class="wrap" id="ints">${INTERESTS.map(i => `<button type="button" class="chip${sel.has(i) ? ' on' : ''}" data-i="${esc(i)}">${esc(i)}</button>`).join('')}</div></div>
+    <p class="err-t" id="e" hidden></p>
+    <button class="btn" id="save">${editing ? 'Save and update Kundli' : 'Make my Kundli'}</button></div>`);
+  v.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { gender = b.dataset.g; v.querySelectorAll('[data-g]').forEach(x => x.classList.toggle('on', x === b)); });
+  v.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { const i = b.dataset.i; sel.has(i) ? sel.delete(i) : sel.add(i); b.classList.toggle('on'); });
+  $('#tu').onchange = e => { $('#tob').disabled = e.target.checked; };
+  $('#save').onclick = async () => {
+    const b = $('#save'); b.disabled = true; b.textContent = 'Calculating…';
+    try {
+      const r = await api('profile.save', { name: $('#nm').value, gender, dob: $('#dob').value, tob: $('#tob').value, tob_unknown: $('#tu').checked, place: $('#pob').value, interests: [...sel], fast_timers: !!p.fast_timers });
+      S.profile = r.profile; toast(editing ? 'Kundli updated' : `Namaste ${r.profile.name.split(' ')[0]}! Your Kundli is ready.`); go(editing ? '#/kundli' : '#/home');
+    } catch (e) { const er = $('#e'); er.textContent = errText(e); er.hidden = false; b.disabled = false; b.textContent = editing ? 'Save and update Kundli' : 'Make my Kundli'; }
+  };
+};
+
+// ---------- home ----------
+function suggestedAstro() {
+  const it = S.profile?.interests || [];
+  for (const a of S.astros) if ((a.areas || []).some(x => it.includes(x))) return a;
+  return S.astroMap.aarohi || S.astros[0];
+}
+const pricingLine = a => !S.wallet?.trial_used ? `<span class="tag g">First chat ${S.profile?.fast_timers ? '30 sec' : '2 min'} free</span>` : passOn() && S.wallet.pass_minutes > 0 ? `<span class="tag m">Zo Pass · ${S.wallet.pass_minutes} min left</span>` : `<span class="tag">${rupee(a.rate)}/min</span>`;
+
+routes.home = async () => {
+  const c = S.profile.chart, first = (S.profile.name || '').split(' ')[0];
+  const sug = suggestedAstro();
+  const v = setView(`<header class="top"><div class="brand"><img src="img/icon-192.png" alt=""><span>ZO ASTRO</span></div>${walletPill()}</header>
+  <div class="scroll">
+    ${S.live ? `<a class="card row" href="#/chat/${esc(S.live.astrologer_id)}" style="border-color:var(--orange)">${avatar(S.live.astrologer_id, 'sm')}<div class="grow"><p class="h2">Chat in progress</p><p class="small">Tap to return to ${esc(S.astroMap[S.live.astrologer_id]?.first_name)}</p></div><span class="btn3">Open</span></a>` : ''}
+    <a class="zcard" href="#/horoscope/${c.moonS}"><div class="gly">${GLYPH[c.moonS]}</div><div class="grow"><p class="small" style="color:#E9DDFF">Namaste ${esc(first)} · ${esc(RASHI[c.moonS])} rashi</p><p class="h2" id="hT">Today's horoscope</p><p class="small" id="hL" style="color:#E9DDFF">Loading…</p></div></a>
+    <div class="tiles">
+      <a class="tile" href="#/chats"><span class="ic">💬</span>Chat</a>
+      <a class="tile" href="#/kundli"><span class="ic">✦</span>Kundli</a>
+      <a class="tile" href="#/tarot"><span class="ic">🂠</span>Tarot</a>
+      <a class="tile" href="#/horoscope/${c.moonS}"><span class="ic">☾</span>Horoscope</a>
+    </div>
+    <div class="card col"><div class="row">${avatar(sug.id, 'lg')}<div class="grow"><p class="small gold">Recommended for you</p><p class="h2">${esc(sug.name)}</p><p class="small">${esc(sug.spec)} · ★ ${sug.rating}</p><div style="margin-top:6px">${pricingLine(sug)}</div></div></div>
+      <p class="mut" style="font-style:italic">"${esc(sug.quote)}"</p><a class="btn" href="#/astro/${esc(sug.id)}">Chat with ${esc(sug.first_name)}</a></div>
+    <p class="sec">AI astrologers online <a href="#/chats">See all</a></p>
+    <div class="hs">${S.astros.map(a => `<a class="mini" href="#/astro/${esc(a.id)}">${avatar(a.id)}<span class="nm">${esc(a.first_name)}</span><span class="small">${esc(a.short)}</span></a>`).join('')}</div>
+    ${passOn() ? `<a class="zp" href="#/wallet"><div class="grow"><p class="t">ZO PASS ACTIVE</p><p class="small" style="color:#FFE7BF">${S.wallet.pass_minutes} chat min · ${S.wallet.pass_tarot} Tarot left · till ${fmtD(S.wallet.pass_until)}</p></div></a>`
+      : `<a class="zp" href="#/wallet?pass"><div class="grow"><p class="t">ZO PASS</p><p class="small" style="color:#FFE7BF">30 chat minutes, 3 Tarot readings, full Kundli for 30 days. One-time payment, no auto-renew.</p></div><div style="text-align:right"><p class="p">₹199</p><span class="small">/30 days</span></div></a>`}
+  </div>`);
+  try { const h = await api('horoscope', { sign: c.moonS }); const l = $('#hL', v); if (l) l.textContent = h.text.split('. ')[0] + '.'; }
+  catch { const l = $('#hL', v); if (l) l.textContent = 'Tap to read today\'s horoscope.'; }
+};
+
+// ---------- chats tab ----------
+routes.chats = async () => {
+  const v = setView(`${topbar('Astro chats', false, walletPill())}<div class="scroll">
+    <p class="sec">Talk to an astrologer</p><div class="col" id="list">${S.astros.map(a => `<a class="astro" href="#/astro/${esc(a.id)}">${avatar(a.id)}<div class="grow"><p class="nm">${esc(a.name)}</p><p class="small">${esc(a.spec)} · ${esc(a.langs)}</p><p class="small">★ ${a.rating} · ${Number(a.reviews).toLocaleString('en-IN')} chats · ${esc(a.experience || '')}</p></div><div class="col" style="align-items:flex-end;gap:6px">${pricingLine(a)}<span class="btn3">Chat</span></div></a>`).join('')}</div>
+    <p class="sec">Your conversations</p><div class="card" id="inbox"><p class="small">Loading…</p></div></div>`);
+  const { data } = await sb.from('astro_messages').select('astrologer_id,content,role,created_at').neq('role', 'system').order('id', { ascending: false }).limit(300);
+  const seen = new Map(); (data || []).forEach(m => { if (!seen.has(m.astrologer_id)) seen.set(m.astrologer_id, m); });
+  const box = $('#inbox', v);
+  box.innerHTML = seen.size ? [...seen.values()].map(m => { const a = S.astroMap[m.astrologer_id] || {}; return `<a class="thr" href="#/chat/${esc(m.astrologer_id)}">${avatar(m.astrologer_id, 'sm', false)}<div class="grow"><div class="row"><p class="h2 grow" style="font-size:15px">${esc(a.name)}</p><span class="small">${fmtDT(m.created_at)}</span></div><p class="small one">${m.role === 'user' ? 'You: ' : ''}${esc(m.content)}</p></div></a>`; }).join('') : '<p class="empty">No chats yet. Your first chat is free.</p>';
+};
+
+// ---------- astrologer profile ----------
+routes.astro = async (id) => {
+  const a = S.astroMap[id]; if (!a) return go('#/chats');
+  const v = setView(`${topbar(a.first_name, true, walletPill())}<div class="scroll">
+    <div class="col" style="align-items:center;text-align:center">${avatar(a.id, 'lg')}<p class="h1">${esc(a.name)}</p><p class="mut">${esc(a.spec)}</p>
+      <div class="wrap" style="justify-content:center"><span class="tag">★ ${a.rating}</span><span class="tag m">${Number(a.reviews).toLocaleString('en-IN')} chats</span><span class="tag g">${esc(a.experience || '')}</span><span class="tag">AI astrologer</span></div></div>
+    <div class="card"><p class="mut" style="font-style:italic">"${esc(a.quote)}"</p></div>
+    <div class="card"><div class="kv"><span>Languages</span><span>${esc(a.langs)}</span></div><div class="kv"><span>Expertise</span><span>${esc(a.short)}</span></div><div class="kv"><span>Price</span><span>${rupee(a.rate)}/min</span></div></div>
+    <p class="sec">People often ask</p><div class="wrap">${(a.asks || []).map(q => `<button class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+    <div id="cta"></div>
+    <p class="small" style="text-align:center">AI astrologer trained on Vedic astrology. For guidance only, not medical, legal or financial advice.</p></div>`);
+  const cta = $('#cta', v);
+  const w = S.wallet, trial = !w.trial_used, pass = passOn() && w.pass_minutes > 0;
+  const live = S.live && S.live.astrologer_id === id;
+  const label = live ? 'Return to chat' : trial ? `Start free chat · ${S.profile.fast_timers ? '30 sec' : '2 min'}` : pass ? `Chat · uses Zo Pass minutes` : `Chat · ${rupee(a.rate)}/min`;
+  cta.innerHTML = `<button class="btn" id="start">${label}</button><p class="small" style="text-align:center;margin-top:8px">${live ? '' : trial ? `Free trial, then you choose whether to continue at ${rupee(a.rate)}/min. Nothing is charged automatically.` : pass ? `${w.pass_minutes} Zo Pass minutes left.` : `Billed per minute from wallet (balance ${rupee(w.balance)}). End anytime.`}</p>`;
+  const start = async (q) => {
+    if (live) return go('#/chat/' + id + (q ? '?q=' + encodeURIComponent(q) : ''));
+    if (S.live && S.live.astrologer_id !== id && !confirm(`End your chat with ${S.astroMap[S.live.astrologer_id]?.first_name} and start a new one?`)) return;
+    const b = $('#start'); b.disabled = true; b.textContent = 'Connecting…';
+    try { const r = await api('chat.start', { astrologer_id: id }); S.live = r.state; await refreshWallet(); go('#/chat/' + id + (q ? '?q=' + encodeURIComponent(q) : '')); }
+    catch (e) {
+      b.disabled = false; b.textContent = label;
+      if (e.code === 'need_recharge') rechargeSheet({ need: a.rate, reason: `You need at least ${rupee(a.rate)} to chat with ${a.first_name}.`, after: () => routes.astro(id) });
+      else toast(errText(e));
+    }
+  };
+  $('#start').onclick = () => start();
+  v.querySelectorAll('[data-q]').forEach(b => b.onclick = () => start(b.dataset.q));
+};
+
+// ---------- chat ----------
+routes.chat = async (arg) => {
+  const [id, qs] = arg.split('?'); const a = S.astroMap[id]; if (!a) return go('#/chats');
+  const preset = qs && qs.startsWith('q=') ? decodeURIComponent(qs.slice(2)) : '';
+  let st = S.live && S.live.astrologer_id === id ? S.live : null;
+  let stAt = Date.now(), sending = false, lastId = 0;
+  const v = setView(`<header class="chat-top"><button class="ibtn" data-back aria-label="Back">${ICON.back}</button>${avatar(id, 'sm')}<div class="grow"><p class="nm">${esc(a.name)}</p><p class="st" id="cst">${st ? 'Online · AI astrologer' : 'Chat history'}</p></div><button class="btn3" id="endB" ${st ? '' : 'hidden'} style="background:#7A1F1F;border-color:#FF9C9C">End</button></header>
+    <div class="bill" id="bill" ${st ? '' : 'hidden'}></div>
+    <div class="msgs" id="msgs" aria-live="polite"></div>
+    <div class="qs" id="qs"></div>
+    <div class="chatin" id="cin"><textarea id="tx" rows="1" placeholder="Type your question…" maxlength="1000" aria-label="Message"></textarea><button class="send" id="sendB" aria-label="Send">${ICON.send}</button></div>`);
+  const box = $('#msgs', v), tx = $('#tx', v);
+  const scroll = () => { box.scrollTop = box.scrollHeight; };
+  const addMsg = m => {
+    if (m.id && m.id <= lastId) return; if (m.id) lastId = m.id;
+    const el = document.createElement('div');
+    if (m.role === 'system') { el.className = 'sysm'; el.textContent = m.content; }
+    else { el.className = 'bub ' + (m.role === 'user' ? 'u' : 'a'); el.textContent = m.content; const t = document.createElement('span'); t.className = 'meta'; t.textContent = (m.meta?.offline ? 'offline reply · ' : '') + fmtT(m.created_at || Date.now()); el.appendChild(t); }
+    box.appendChild(el);
+  };
+  const loadMsgs = async () => {
+    const { data } = await sb.from('astro_messages').select('*').eq('astrologer_id', id).gt('id', lastId).order('id').limit(200);
+    (data || []).forEach(addMsg); scroll();
+  };
+  await loadMsgs();
+  if (!st) {
+    const btn = document.createElement('div'); btn.style.cssText = 'padding:10px 12px calc(10px + var(--safe-b));background:#1A0A2E';
+    btn.innerHTML = `<button class="btn">${!S.wallet.trial_used ? 'Start free chat' : `Start new chat · ${rupee(a.rate)}/min`}</button>`;
+    $('#cin').replaceWith(btn); $('#qs').hidden = true; btn.querySelector('button').onclick = () => go('#/astro/' + id);
+    if (!box.children.length) box.innerHTML = '<p class="empty">No messages yet.</p>';
+    return;
+  }
+  // suggestions
+  $('#qs').innerHTML = (a.asks || []).map(q => `<button class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join('');
+  $('#qs').onclick = e => { const b = e.target.closest('[data-q]'); if (b) { tx.value = b.dataset.q; send(); } };
+
+  const renderBill = () => {
+    if (!st) return;
+    const el = $('#bill'); const lag = (Date.now() - stAt) / 1000;
+    let html = '';
+    if (st.status === 'active' && st.mode === 'trial') html = `<span class="grow"><span class="tag g">FREE TRIAL</span><span class="clock">${mmss(st.trial_left - lag)}</span> left</span><span class="small">then ${rupee(st.rate)}/min</span>`;
+    else if (st.status === 'active' && st.mode === 'paid') html = `<span class="grow"><span class="tag">${rupee(st.rate)}/min</span><span class="clock">${mmss(st.minute_left - lag)}</span> left in minute ${st.minutes_billed}</span><span class="small">Spent ${rupee(st.amount_billed)} · Bal <b data-bal>${rupee(st.balance)}</b></span>`;
+    else if (st.status === 'active' && st.mode === 'pass') html = `<span class="grow"><span class="tag m">ZO PASS</span><span class="clock">${mmss(st.minute_left - lag)}</span> left in minute</span><span class="small">${st.pass_minutes} pass min left</span>`;
+    else if (st.status === 'awaiting_consent') html = `<span class="grow"><span class="tag g">TRIAL OVER</span> Continue only if you want</span>`;
+    else if (st.status === 'locked') html = `<span class="grow"><span class="tag r">PAUSED</span> Low balance, nothing charged</span>`;
+    else html = `<span class="grow"><span class="tag">ENDED</span></span>`;
+    el.innerHTML = html;
+    const blocked = st.status !== 'active';
+    tx.disabled = blocked; $('#sendB').disabled = blocked || sending;
+    tx.placeholder = blocked ? (st.status === 'ended' ? 'Chat ended' : 'Chat paused') : 'Type your question…';
+    // local countdown hit zero: ask the server (the clock of record)
+    if (st.status === 'active' && ((st.mode === 'trial' && st.trial_left - lag <= 0) || (st.mode !== 'trial' && st.minute_left - lag <= 0)) && !tick.busy) tick();
+  };
+  const setState = async (ns) => {
+    const prev = st; st = ns; stAt = Date.now(); S.live = ns.status === 'ended' ? null : ns;
+    if (S.wallet) { S.wallet.balance = ns.balance; S.wallet.pass_minutes = ns.pass_minutes; }
+    renderBill();
+    if (!prev || prev.status !== ns.status || prev.minutes_billed !== ns.minutes_billed) await loadMsgs();
+    if (ns.status === 'ended') return showSummary(ns);
+    if ((ns.status === 'awaiting_consent' || ns.status === 'locked') && !$('#sheetRoot .sheet')) lockSheet();
+  };
+  async function tick() {
+    tick.busy = true;
+    try { const r = await api('chat.tick', { session_id: st.session_id }); await setState(r.state); }
+    catch (e) { if (e.code === 'network') $('#cst').textContent = 'Reconnecting…'; }
+    finally { tick.busy = false; }
+  }
+  async function send() {
+    const text = tx.value.trim(); if (!text || sending || st.status !== 'active') return;
+    sending = true; tx.value = ''; tx.style.height = '';
+    addMsg({ role: 'user', content: text, created_at: new Date().toISOString() });
+    const ty = document.createElement('div'); ty.className = 'typing'; ty.innerHTML = '<i></i><i></i><i></i>'; box.appendChild(ty); scroll();
+    $('#cst').textContent = `${a.first_name} is typing…`; renderBill();
+    try {
+      const r = await api('chat.send', { session_id: st.session_id, text });
+      ty.remove();
+      if (r.blocked) { toast('Chat is paused'); }
+      lastId = Math.max(lastId, 0); box.lastElementChild?.classList.contains('bub') && box.lastElementChild.remove(); // replace optimistic bubble with server copy
+      await setState(r.state); await loadMsgs();
+    } catch (e) {
+      ty.remove();
+      const er = document.createElement('div'); er.className = 'sysm'; er.innerHTML = `Message not delivered: ${esc(errText(e))} <button class="link" style="padding:0 4px">Retry</button>`;
+      er.querySelector('button').onclick = () => { er.remove(); box.lastElementChild?.classList.contains('u') && box.lastElementChild.remove(); tx.value = text; send(); };
+      box.appendChild(er); scroll();
+    } finally { sending = false; $('#cst').textContent = 'Online · AI astrologer'; renderBill(); }
+  }
+  $('#sendB').onclick = send;
+  tx.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
+  tx.oninput = () => { tx.style.height = 'auto'; tx.style.height = Math.min(120, tx.scrollHeight) + 'px'; };
+  $('#endB').onclick = async () => { if (!confirm('End this chat?')) return; try { const r = await api('chat.end', { session_id: st.session_id }); await setState(r.state); } catch (e) { toast(errText(e)); } };
+
+  function lockSheet() {
+    const w = S.wallet, trialOver = st.status === 'awaiting_consent', pass = passOn() && w.pass_minutes > 0, can = pass || w.balance >= st.rate;
+    const sh = openSheet(`<p class="h2">${trialOver ? 'Your free trial is over' : 'Chat paused: balance is low'}</p>
+      <p class="mut">${trialOver ? `Want to keep talking to ${esc(a.first_name)}? It's ${rupee(st.rate)}/min, billed one minute at a time. You can end anytime.` : `You need ${rupee(st.rate)} for the next minute. Nothing was charged for this minute.`}</p>
+      <div class="card"><div class="kv"><span>Wallet balance</span><span data-bal>${rupee(w.balance)}</span></div>${pass ? `<div class="kv"><span>Zo Pass minutes</span><span>${w.pass_minutes}</span></div>` : ''}</div>
+      ${can ? `<button class="btn" id="cont">${pass ? 'Continue with Zo Pass' : `Continue · ${rupee(st.rate)}/min`}</button>` : `<button class="btn" id="rch">Recharge wallet</button>`}
+      ${!passOn() ? `<button class="btn2" id="pass">Get Zo Pass · ₹199 / 30 days</button>` : ''}
+      <button class="link" id="end" style="align-self:center">End chat</button>`);
+    const cont = $('#cont', sh); if (cont) cont.onclick = async () => { cont.disabled = true; try { const r = await api('chat.continue', { session_id: st.session_id }); closeSheet(); await setState(r.state); } catch (e) { cont.disabled = false; if (e.code === 'need_recharge') { closeSheet(); rechargeSheet({ need: st.rate, after: lockSheet }); } else toast(errText(e)); } };
+    const rch = $('#rch', sh); if (rch) rch.onclick = () => { closeSheet(); rechargeSheet({ need: st.rate, after: lockSheet }); };
+    const ps = $('#pass', sh); if (ps) ps.onclick = () => { closeSheet(); payFlow('pass', 199, lockSheet); };
+    $('#end', sh).onclick = async () => { closeSheet(); const r = await api('chat.end', { session_id: st.session_id }); await setState(r.state); };
+  }
+  function showSummary(s) {
+    clearTimers();
+    $('#endB').hidden = true; $('#qs').hidden = true;
+    const mins = s.mode === 'trial' && !s.minutes_billed ? 'Free trial' : `${s.minutes_billed} min${s.pass_minutes_used ? ` (${s.pass_minutes_used} on Zo Pass)` : ''}`;
+    let rating = 0;
+    const sh = openSheet(`<div class="col" style="align-items:center;text-align:center">${avatar(id, 'lg', false)}<p class="h2">Chat with ${esc(a.first_name)} ended</p><p class="small">${s.end_reason === 'idle' ? 'Ended after 2 minutes of no activity.' : ''}</p></div>
+      <div class="card"><div class="kv"><span>Duration billed</span><span>${mins}</span></div><div class="kv"><span>Charged</span><span>${rupee(s.amount_billed)}</span></div><div class="kv"><span>Wallet balance</span><span>${rupee(s.balance)}</span></div></div>
+      <p class="sec" style="justify-content:center">Rate ${esc(a.first_name)}</p><div class="stars">${[1,2,3,4,5].map(i => `<button data-r="${i}" aria-label="${i} stars">★</button>`).join('')}</div>
+      <a class="btn" href="#/home">Done</a><a class="btn2" href="#/chats">Talk to someone else</a>`, () => go('#/home'));
+    sh.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { rating = +b.dataset.r; sh.querySelectorAll('[data-r]').forEach(x => x.classList.toggle('on', +x.dataset.r <= rating)); api('chat.rate', { session_id: s.session_id, rating }).then(() => toast('Thanks for rating')).catch(() => {}); });
+    const cin = $('#cin'); if (cin) cin.hidden = true;
+  }
+
+  every(1000, renderBill);
+  every(15000, () => { if (!document.hidden) tick(); });   // heartbeat: server bills and detects idle
+  document.onvisibilitychange = () => { if (!document.hidden && S.route === 'chat' && st) tick(); };
+  await tick();
+  if (preset && st.status === 'active') { tx.value = preset; send(); }
+  else tx.focus();
+};
+
+// ---------- payments ----------
+function rechargeSheet({ need = 0, reason = '', after } = {}) {
+  const packs = S.meta.pricing?.packs || [50, 100, 200, 500, 1000];
+  let amt = packs.find(p => p >= Math.max(need, 100)) || packs[1];
+  const sh = openSheet(`<p class="h2">Add money to wallet</p>${reason ? `<p class="mut">${esc(reason)}</p>` : ''}
+    <p class="small">Balance <b data-bal>${rupee(S.wallet.balance)}</b> · Chat ${rupee(20)}/min</p>
+    <div class="packs">${packs.map(p => `<button class="pack${p === amt ? ' on' : ''}" data-p="${p}">${rupee(p)}<small>${Math.floor(p / 20)} min chat</small></button>`).join('')}</div>
+    <button class="btn" id="pay">Add ${rupee(amt)}</button>
+    <p class="small" style="text-align:center">Test mode. No real money moves.</p>`);
+  sh.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { amt = +b.dataset.p; sh.querySelectorAll('[data-p]').forEach(x => x.classList.toggle('on', x === b)); $('#pay', sh).textContent = 'Add ' + rupee(amt); });
+  $('#pay', sh).onclick = () => { closeSheet(); payFlow('recharge', amt, after); };
+}
+
+async function payFlow(purpose, amount, after) {
+  let order;
+  try { order = await api('pay.create', { purpose, amount }); } catch (e) { return toast(errText(e)); }
+  if (order.provider === 'razorpay' && window.Razorpay !== undefined) return razorpay(order, after);
+  if (order.provider === 'razorpay') { await loadScript('https://checkout.razorpay.com/v1/checkout.js').catch(() => {}); if (window.Razorpay) return razorpay(order, after); }
+  const label = purpose === 'pass' ? 'Zo Pass · 30 days' : 'Wallet recharge';
+  const sh = openSheet(`<div class="row"><p class="h2 grow">Pay ${rupee(amount)}</p><span class="tag r">TEST MODE</span></div>
+    <p class="mut">${esc(label)} · Zo Astro</p>
+    <div class="testpay">This is a test checkout. No money is taken. Pick an outcome to see how the app handles it.</div>
+    <div class="upi">${['PhonePe', 'Google Pay', 'Paytm', 'Other UPI app'].map((u, i) => `<label><input type="radio" name="upi" ${i === 0 ? 'checked' : ''}><span class="grow">${u}</span></label>`).join('')}</div>
+    ${purpose === 'pass' ? '<p class="small">One-time payment for 30 days. Auto-renew is off. We will remind you before it ends.</p>' : ''}
+    <button class="btn" id="ok">Pay ${rupee(amount)} (test success)</button>
+    <button class="btn2" id="no">Simulate failed payment</button>`);
+  const settle = async (outcome) => {
+    sh.innerHTML = '<div class="boot" style="padding:30px"><div class="spin"></div><p>Confirming payment…</p></div>';
+    try {
+      const r = await api('pay.confirm', { payment_id: order.payment_id, outcome, reason: outcome === 'success' ? null : 'Bank declined (test)' });
+      await refreshWallet();
+      if (r.status === 'paid') {
+        sh.innerHTML = `<svg class="big-ok" viewBox="0 0 88 88" role="img" aria-label="Payment successful"><circle cx="44" cy="44" r="40" fill="#123A2A" stroke="#7EE2B0" stroke-width="3"/><path d="M28 45l11 11 21-23" fill="none" stroke="#7EE2B0" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <p class="h2" style="text-align:center">${purpose === 'pass' ? 'Zo Pass active' : rupee(amount) + ' added'}</p><p class="mut" style="text-align:center">${purpose === 'pass' ? `30 chat minutes and 3 Tarot readings till ${fmtD(r.pass_until)}.` : `New balance ${rupee(r.balance)}.`}</p>
+          <button class="btn" id="done">Continue</button>`;
+      } else {
+        sh.innerHTML = `<svg class="big-ok" viewBox="0 0 88 88" role="img" aria-label="Payment failed"><circle cx="44" cy="44" r="40" fill="#3A1218" stroke="#FF7A8A" stroke-width="3"/><path d="M30 30l28 28M58 30L30 58" stroke="#FF7A8A" stroke-width="5" stroke-linecap="round"/></svg>
+          <p class="h2" style="text-align:center">Payment failed</p><p class="mut" style="text-align:center">${esc(r.reason || 'Declined')}. No money was taken and nothing was added. It is listed in your transactions.</p>
+          <button class="btn" id="retry">Try again</button><button class="link" id="done" style="align-self:center">Not now</button>`;
+        $('#retry', sh).onclick = () => { closeSheet(); payFlow(purpose, amount, after); };
+      }
+      $('#done', sh).onclick = () => { closeSheet(); after ? after() : render(); };
+    } catch (e) { sh.innerHTML = `<p class="h2">Couldn't confirm payment</p><p class="mut">${esc(errText(e))}</p><button class="btn" id="done">Close</button>`; $('#done', sh).onclick = closeSheet; }
+  };
+  $('#ok', sh).onclick = () => settle('success');
+  $('#no', sh).onclick = () => settle('failure');
+}
+function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
+function razorpay(order, after) {
+  const rz = new window.Razorpay({
+    key: order.key_id, order_id: order.order_id, amount: order.amount * 100, currency: 'INR', name: 'Zo Astro',
+    description: order.purpose === 'pass' ? 'Zo Pass · 30 days' : 'Wallet recharge', theme: { color: '#6E22B0' },
+    prefill: { contact: S.profile?.phone ? '+91' + S.profile.phone : undefined },
+    handler: async (resp) => { try { const r = await api('pay.confirm', { payment_id: order.payment_id, ...resp }); await refreshWallet(); toast(r.status === 'paid' ? 'Payment successful' : 'Payment failed'); } catch (e) { toast(errText(e)); } after ? after() : render(); },
+    modal: { ondismiss: async () => { await api('pay.confirm', { payment_id: order.payment_id, reason: 'Checkout closed' }).catch(() => {}); toast('Payment cancelled. No money taken.'); } },
+  });
+  rz.on('payment.failed', async (r) => { await api('pay.confirm', { payment_id: order.payment_id, reason: r.error?.description || 'Payment failed' }).catch(() => {}); });
+  rz.open();
+}
+
+// ---------- wallet ----------
+routes.wallet = async (arg) => {
+  await refreshWallet();
+  const w = S.wallet;
+  const v = setView(`${topbar('Wallet')}<div class="scroll">
+    <div class="card col"><p class="small">Wallet balance</p><p class="bal" data-bal>${rupee(w.balance)}</p><p class="small">${Math.floor(w.balance / 20)} min of chat at ₹20/min</p><button class="btn" id="add">Add money</button></div>
+    ${passOn() ? `<div class="zp"><div class="grow"><p class="t">ZO PASS ACTIVE</p><p class="small" style="color:#FFE7BF">${w.pass_minutes} chat min · ${w.pass_tarot} Tarot · till ${fmtD(w.pass_until)}. Auto-renew off.</p></div></div>`
+      : `<div class="zp" id="pass"><div class="grow"><p class="t">ZO PASS</p><p class="small" style="color:#FFE7BF">30 chat minutes · 3 Tarot readings · full Kundli · 30 days</p><p class="small" style="color:#FFE7BF;margin-top:4px">One-time payment. No auto-renew, no hidden debits.</p></div><div style="text-align:right"><p class="p">₹199</p><span class="btn3" style="margin-top:6px">Buy</span></div></div>`}
+    <p class="sec">Transactions</p><div class="card" id="tx"><p class="small">Loading…</p></div></div>`);
+  $('#add', v).onclick = () => rechargeSheet({ after: () => routes.wallet() });
+  const p = $('#pass', v); if (p) p.onclick = () => payFlow('pass', 199, () => routes.wallet());
+  if (arg === '?pass' && p) p.click();
+  const { data } = await sb.from('astro_transactions').select('*').order('created_at', { ascending: false }).limit(100);
+  const sign = t => t.direction === 'credit' ? '+' : t.direction === 'debit' ? '−' : '';
+  $('#tx', v).innerHTML = data?.length ? data.map(t => `<div class="txn"><div class="grow"><p>${esc(t.label)}</p><p class="small">${fmtDT(t.created_at)}${t.balance_after != null ? ' · bal ' + rupee(t.balance_after) : ''}</p></div><span class="amt ${t.direction === 'credit' ? 'ok' : t.direction === 'failed' ? 'bad' : ''}">${t.direction === 'failed' ? 'Failed' : t.kind === 'pass_minute' ? 'Pass' : sign(t) + rupee(t.amount)}</span></div>`).join('') : '<p class="empty">No transactions yet.</p>';
+};
+
+// ---------- kundli ----------
+function chartSVG(c) {
+  const pos = [[100, 56], [52, 30], [30, 52], [56, 100], [30, 148], [52, 172], [100, 150], [148, 172], [172, 148], [146, 100], [172, 52], [148, 30]];
+  const nm = { Su: 'Su', Mo: 'Mo', Ra: 'Ra', Ke: 'Ke' };
+  let t = ''; for (let h = 1; h <= 12; h++) { const sign = ((c.lagS + h - 1) % 12) + 1; const [x, y] = pos[h - 1]; const pl = (c.houses[h] || []).map(k => nm[k] || k).join(' ');
+    t += `<text x="${x}" y="${y - 6}" fill="#B9ACD8" font-size="10" text-anchor="middle">${sign}</text>` + (pl ? `<text x="${x}" y="${y + 9}" fill="#F3EEFF" font-size="12" font-weight="700" text-anchor="middle">${pl}</text>` : '') + (h === 1 ? `<text x="${x}" y="${y + 22}" fill="#F5B53F" font-size="9" text-anchor="middle">Lagna</text>` : ''); }
+  return `<svg class="kchart" viewBox="0 0 200 200" role="img" aria-label="North Indian lagna chart"><rect x="4" y="4" width="192" height="192" fill="#1B0C33" stroke="#53308A" stroke-width="2"/><path d="M4 4L196 196M196 4L4 196M100 4L196 100L100 196L4 100Z" fill="none" stroke="#F5B53F" stroke-width="1.6"/>${t}</svg>`;
+}
+routes.kundli = async () => {
+  const p = S.profile, c = p.chart;
+  setView(`${topbar('Kundli', false, `<a class="ibtn" href="#/onboard/edit" aria-label="Edit birth details"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></a>`)}<div class="scroll">
+    <div class="card col"><div class="row"><div class="grow"><p class="h2">${esc(p.name)}</p><p class="small">${fmtD(p.dob)} · ${p.tob_unknown ? 'time unknown' : esc((p.tob || '').slice(0, 5))} · ${esc(p.place)}</p></div><span class="tag">${GLYPH[c.moonS]} ${esc(RASHI[c.moonS])}</span></div>
+      ${chartSVG(c)}
+      <p class="small" style="text-align:center">Su Sun · Mo Moon · Ra Rahu · Ke Ketu. Numbers are signs.</p></div>
+    <div class="card"><div class="kv"><span>Lagna (ascendant)</span><span>${esc(c.lagna)}${c.tobKnown ? '' : ' (approx.)'}</span></div><div class="kv"><span>Rashi (moon sign)</span><span>${esc(c.rashi)} · ${esc(c.rashi_en)}</span></div><div class="kv"><span>Sun sign</span><span>${esc(c.sun)}</span></div><div class="kv"><span>Nakshatra</span><span>${esc(c.nak)} · pada ${c.pada}</span></div><div class="kv"><span>Current mahadasha</span><span class="gold">${esc(c.cur)} till ${fmtD(c.curTo)}</span></div></div>
+    ${c.approxPlace ? '<p class="small">We did not recognise the birth place, so Delhi coordinates were used. Edit to a major city for better accuracy.</p>' : ''}
+    <p class="sec">Vimshottari dasha</p><div class="card dasha">${c.dasha.map(d => `<div class="kv${d.lord === c.cur ? ' cur' : ''}"><span>${esc(d.lord)}</span><span>${fmtD(d.from)} – ${fmtD(d.to)}</span></div>`).join('')}</div>
+    <div class="card col"><div class="row">${avatar('vishnu')}<div class="grow"><p class="h2">Ask Pandit ji about your Kundli</p><p class="small">Dosh, dasha effects and simple remedies</p></div></div><a class="btn" href="#/astro/vishnu">Chat with Pandit ji</a></div>
+  </div>`);
+};
+
+// ---------- horoscope ----------
+routes.horoscope = async (arg) => {
+  let sign = Number.isFinite(+arg) && arg !== '' ? +arg : S.profile.chart.moonS;
+  const v = setView(`${topbar('Daily horoscope')}<div class="scroll"><div class="hs" id="signs">${RASHI.map((r, i) => `<button class="chip${i === sign ? ' on' : ''}" data-s="${i}">${GLYPH[i]} ${r}</button>`).join('')}</div><div id="hb" class="col"></div></div>`);
+  const load = async () => {
+    const hb = $('#hb', v); hb.innerHTML = '<div class="boot" style="padding:40px"><div class="spin"></div></div>';
+    try {
+      const h = await api('horoscope', { sign });
+      const sc = h.scores || {};
+      hb.innerHTML = `<div class="zcard" style="cursor:default"><div class="gly">${GLYPH[sign]}</div><div class="grow"><p class="h2">${RASHI[sign]} · ${RASHI_EN[sign]}</p><p class="small" style="color:#E9DDFF">${fmtD(h.day)}${sign === S.profile.chart.moonS ? ' · your rashi' : ''}</p></div></div>
+        <div class="card col"><p>${esc(h.text)}</p></div>
+        <div class="card"><div class="kv"><span>Love</span><span style="text-align:right">${esc(h.love)}</span></div><div class="kv"><span>Career</span><span style="text-align:right">${esc(h.career)}</span></div><div class="kv"><span>Money</span><span style="text-align:right">${esc(h.money)}</span></div></div>
+        <div class="tiles" style="grid-template-columns:repeat(3,1fr)"><div class="tile"><span class="small">Lucky colour</span>${esc(h.lucky_color)}</div><div class="tile"><span class="small">Lucky number</span>${esc(h.lucky_number)}</div><div class="tile"><span class="small">Lucky time</span>${esc(h.lucky_time)}</div></div>
+        <div class="card scores">${['love', 'career', 'money', 'health'].map(k => `<div><p class="small" style="text-transform:capitalize">${k}</p><div class="bar"><i style="width:${(Number(sc[k]) || 3) * 20}%"></i></div></div>`).join('')}</div>
+        <a class="btn" href="#/astro/${esc(suggestedAstro().id)}">Get a personal reading</a>`;
+    } catch (e) { hb.innerHTML = `<p class="empty">${esc(errText(e))}</p>`; }
+  };
+  v.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { sign = +b.dataset.s; v.querySelectorAll('[data-s]').forEach(x => x.classList.toggle('on', x === b)); history.replaceState(null, '', '#/horoscope/' + sign); load(); });
+  load();
+};
+
+// ---------- tarot ----------
+routes.tarot = async () => {
+  await refreshWallet();
+  const w = S.wallet; let topic = 'Love', picks = [];
+  const priceLabel = () => passOn() && w.pass_tarot > 0 ? `Free with Zo Pass (${w.pass_tarot} left)` : !w.free_tarot_used ? 'First reading free' : `₹${S.meta.pricing?.tarot || 49} from wallet`;
+  const v = setView(`${topbar('Tarot', false, walletPill())}<div class="scroll">
+    <div class="row">${avatar('rhea')}<div class="grow"><p class="h2">Tarot with Rhea</p><p class="small">Think of your question, then pick 3 cards.</p></div></div>
+    <div class="wrap" id="topics">${['Love', 'Career', 'Money', 'Family', 'General'].map(t => `<button class="chip${t === topic ? ' on' : ''}" data-t="${t}">${t}</button>`).join('')}</div>
+    <input id="q" class="inp" maxlength="300" placeholder="Your question (optional)">
+    <div class="deck" id="deck">${[0,1,2,3,4,5].map(i => `<button class="tc" data-c="${i}" aria-label="Card ${i + 1}">✦</button>`).join('')}</div>
+    <p class="small" id="pk" style="text-align:center">Pick 3 cards · 0 of 3</p>
+    <button class="btn" id="rev" disabled>Reveal reading · ${esc(priceLabel())}</button>
+    <p class="sec">Past readings</p><div class="col" id="past"><p class="small">Loading…</p></div></div>`);
+  v.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { topic = b.dataset.t; v.querySelectorAll('[data-t]').forEach(x => x.classList.toggle('on', x === b)); });
+  v.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { const i = +b.dataset.c; if (picks.includes(i)) picks = picks.filter(x => x !== i); else if (picks.length < 3) picks.push(i); v.querySelectorAll('[data-c]').forEach(x => x.classList.toggle('on', picks.includes(+x.dataset.c))); $('#pk').textContent = `Pick 3 cards · ${picks.length} of 3`; $('#rev').disabled = picks.length < 3; });
+  const showReading = r => {
+    const sh = openSheet(`<p class="h2">Your reading · ${esc(r.topic || '')}</p>${r.question ? `<p class="mut">"${esc(r.question)}"</p>` : ''}
+      ${r.cards.map(c => `<div class="tcard"><div class="tface${c.reversed ? ' rev' : ''}">${esc(c.name)}</div><div><p class="small gold">${esc(c.position)}${c.reversed ? ' · reversed' : ''}</p><p class="h2" style="font-size:15px">${esc(c.name)}</p></div></div>`).join('')}
+      <div class="card"><p style="white-space:pre-wrap">${esc(r.reading)}</p></div>
+      <a class="btn" href="#/astro/rhea">Ask Rhea a follow-up</a><button class="link" data-close style="align-self:center">Close</button>`);
+    sh.querySelector('[data-close]').onclick = closeSheet;
+  };
+  $('#rev').onclick = async () => {
+    const b = $('#rev'); b.disabled = true; b.textContent = 'Rhea is reading your cards…';
+    try { const r = await api('tarot.draw', { topic, question: $('#q').value }); await refreshWallet(); showReading(r.reading); routes.tarot.past(v); picks = []; v.querySelectorAll('[data-c]').forEach(x => x.classList.remove('on')); b.textContent = 'Reveal reading · ' + priceLabel(); $('#pk').textContent = 'Pick 3 cards · 0 of 3'; }
+    catch (e) { b.disabled = false; b.textContent = 'Reveal reading · ' + priceLabel(); if (e.code === 'need_recharge') rechargeSheet({ need: 49, reason: 'A Tarot reading costs ₹49.', after: () => routes.tarot() }); else toast(errText(e)); }
+  };
+  routes.tarot.past = async (root) => {
+    const { data } = await sb.from('astro_tarot').select('*').order('created_at', { ascending: false }).limit(10);
+    const box = $('#past', root); if (!box) return;
+    box.innerHTML = data?.length ? data.map((r, i) => `<button class="card row" data-r="${i}" style="text-align:left;cursor:pointer"><div class="grow"><p class="h2" style="font-size:15px">${esc(r.topic)} · ${r.cards.map(c => esc(c.name)).join(', ')}</p><p class="small">${fmtDT(r.created_at)} · ${r.paid_via === 'wallet' ? rupee(r.price) : r.paid_via === 'pass' ? 'Zo Pass' : 'Free'}</p></div></button>`).join('') : '<p class="small">No readings yet.</p>';
+    box.querySelectorAll('[data-r]').forEach(b => b.onclick = () => showReading(data[+b.dataset.r]));
+  };
+  routes.tarot.past(v);
+};
+
+// ---------- profile ----------
+routes.profile = async () => {
+  const p = S.profile;
+  const v = setView(`${topbar('Profile', false, walletPill())}<div class="scroll">
+    <div class="card row"><div class="av lg" style="display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:800">${esc((p.name || '?')[0])}</div><div class="grow"><p class="h2">${esc(p.name)}</p><p class="small">+91 ${esc(p.phone)}</p><p class="small">${GLYPH[p.chart.moonS]} ${esc(p.chart.rashi)} rashi · ${esc(p.chart.lagna)} lagna</p></div></div>
+    <div class="card"><a class="kv" href="#/onboard/edit"><span>Birth details</span><span class="gold">Edit ›</span></a><a class="kv" href="#/wallet"><span>Wallet and transactions</span><span class="gold" data-bal>${rupee(S.wallet.balance)}</span></a><a class="kv" href="#/chats"><span>Chat history</span><span class="gold">›</span></a></div>
+    <div class="card col"><label class="chk"><input type="checkbox" id="ft" ${p.fast_timers ? 'checked' : ''}> Fast demo timers</label><p class="small">For demos: 30 second free trial and 30 second billing minutes on new chats. Off for real users.</p></div>
+    <div class="card"><div class="kv"><span>AI replies</span><span class="${S.meta.ai ? 'ok' : 'gold'}">${S.meta.ai ? 'Live (Claude)' : 'Offline replies'}</span></div><div class="kv"><span>Payments</span><span class="gold">${S.meta.payments === 'razorpay_test' ? 'Razorpay test mode' : 'Built-in test mode'}</span></div><div class="kv"><span>Login</span><span class="gold">Phone OTP (demo, no SMS)</span></div></div>
+    <button class="btn2" id="out">Log out</button>
+    <p class="small" style="text-align:center">Zo Astro demo · AI astrologers give guidance, not professional advice. Tele-MANAS helpline 14416.</p></div>`);
+  $('#ft', v).onchange = async e => { try { const r = await api('settings.save', { fast_timers: e.target.checked }); S.profile = r.profile; toast(e.target.checked ? 'Fast timers on for new chats' : 'Fast timers off'); } catch (er) { toast(errText(er)); } };
+  $('#out', v).onclick = async () => { await sb.auth.signOut(); Object.assign(S, { profile: null, wallet: null, live: null }); go('#/login'); };
+};
+
+// ---------- boot ----------
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { S.profile = null; } });
+render();
+})();

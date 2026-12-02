@@ -1,0 +1,15 @@
+{
+  "name": "Zo Astro",
+  "short_name": "Zo Astro",
+  "description": "AI astrologers, Kundli, horoscope and Tarot",
+  "start_url": "./#/home",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0F061D",
+  "theme_color": "#2A0B4D",
+  "icons": [
+    {"src": "img/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+    {"src": "img/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ]
+}
