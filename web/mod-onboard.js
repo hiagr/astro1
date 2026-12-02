@@ -200,7 +200,7 @@ Z.routes.login = async (arg) => {
       try { const r = await Z.api('otp.request', { phone }); otpStep(r.demo_code || '123456'); }
       catch (e) {
         let t = Z.errText(e);
-        if (e.code === 'too_many_otps' || e.status === 429) { const s = e.data && (e.data.retry_after || e.data.retry_in); t = Z.ERR.too_many_otps + (s ? ` Try again in ${Math.ceil(s / 60)} min.` : ''); }
+        if (e.code === 'too_many_otps' || e.status === 429) { const m = e.data && (e.data.retry_after_min || (e.data.retry_after && Math.ceil(e.data.retry_after / 60))); t = Z.ERR.too_many_otps + (m ? ` Try again in ${m} min.` : ''); }
         showErr(t); go.disabled = false; go.textContent = 'Get OTP';
       }
     };

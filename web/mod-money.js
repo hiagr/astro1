@@ -202,7 +202,7 @@ Z.routes.reading = async (id) => {
   if (!r) { toast('Reading not found'); return Z.go('#/tarot'); }
   const fresh = !!r._fresh; r._fresh = false;
   let until = r.followup_until ? new Date(r.followup_until).getTime() : null;
-  const msgs = (r.followups || r.messages || r.follow_ups || []).map(m => ({ role: m.role === 'user' ? 'user' : 'assistant', text: m.text ?? m.content ?? '', at: m.created_at }));
+  const msgs = (r.followups || r.messages || r.follow_ups || []).map(m => ({ role: m.role === 'user' ? 'user' : 'assistant', text: m.text ?? m.content ?? '', at: m.at ?? m.created_at }));
   const v = setView(`${topbar('Your reading', true, walletPill())}<div class="scroll" id="rs">
     <div class="row">${avatar('rhea', 'sm')}<div class="grow"><p class="h2" style="font-size:15px">${esc(r.topic || 'General')} reading</p><p class="small zm-wrap">${r.question ? '"' + esc(r.question) + '"' : 'No specific question'} · ${esc(fmtDT(r.created_at))}</p></div></div>
     <div class="zm-spread">${(r.cards || []).map((c, i) => `<div class="zm-slot"><p class="small gold">${esc(c.position || ['Past', 'Present', 'Future'][i])}</p>
