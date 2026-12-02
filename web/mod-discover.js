@@ -212,7 +212,8 @@ function reportSheet(messageId) {
 // ---------- horoscope cache (Home card + S13) ----------
 // localStorage keeps the last answer per sign + period + local date, so Home paints the line instantly on launch;
 // a fresh copy is always fetched in the background. One request per key at a time (Home can re-render meanwhile).
-const HORO_KEY = 'zo-horo-cache';
+const HORO_KEY = 'zo-horo-cache-v2'; // v2: server horoscopes became per-sign (astro-api v8); drop older cached copies
+try { localStorage.removeItem('zo-horo-cache'); } catch {}
 const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const horoKey = (sign, period) => `${sign}|${period}|${localDay()}`;
 function horoCached(sign, period) {
@@ -669,7 +670,7 @@ R.horoscope = async (arg) => {
     const key = sign + '|' + period;
     try {
       let h = horoMem.get(key) || horoCache.get(key) || horoCached(sign, period);
-      if (h && !horoMem.has(key)) fetchHoro(sign, period).catch(() => {}); // painted from cache: refresh quietly
+      if (h && !horoMem.has(key)) { const old = h; fetchHoro(sign, period).then(f => { if (f && f.text !== old.text && sign + '|' + period === key && v.isConnected) { horoCache.set(key, f); load(); } }).catch(() => {}); } // painted from cache: refresh quietly, repaint if it changed
       if (!h) h = await fetchHoro(sign, period);
       horoCache.set(key, h);
       if (sign + '|' + period !== key) return; // user switched tab/sign while loading
