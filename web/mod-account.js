@@ -96,7 +96,8 @@ Z.routes.profile = async () => {
     <div class="card row"><div class="av lg za-ini">${esc((p.name || '?')[0].toUpperCase())}</div><div class="grow"><p class="h2">${esc(p.name)}</p><p class="small">+91 ${esc(p.phone)}</p><p class="small">${Z.GLYPH[c.moonS] || ''} ${esc(c.rashi)} rashi${c.lagna ? ' · ' + esc(c.lagna) + ' lagna' : ''}</p></div></div>
     <div class="za-short">
       <a class="card za-sc" href="#/wallet"><span class="small">Wallet</span><b class="gold" data-bal>${rupee(w.balance)}</b><span class="small">Add money ›</span></a>
-      <a class="card za-sc" href="#/pass"><span class="small">Zo Pass</span><b class="gold">${passOn() ? 'Active' : rupee(S.meta?.pricing?.pass || 199)}</b><span class="small">${passOn() ? 'till ' + esc(fmtD(w.pass_until)) : '30 days · no auto-renew'}</span></a>
+      ${passOn() ? `<a class="card za-sc za-pass on" href="#/pass"><span class="small">Zo Pass</span><b class="gold">Active till ${esc(fmtD(w.pass_until))}</b><span class="small">${esc(Number(w.pass_minutes) || 0)} min · ${esc(Number(w.pass_tarot) || 0)} Tarot left ›</span></a>`
+        : `<a class="card za-sc za-pass" href="#/pass"><span class="small">Zo Pass</span><b class="gold">Get Zo Pass</b><span class="small">${rupee(S.meta?.pricing?.pass || 199)} · 30 days ›</span></a>`}
     </div>
     <div class="card za-list">
       ${item('#/birth', '✦', 'Birth profiles')}

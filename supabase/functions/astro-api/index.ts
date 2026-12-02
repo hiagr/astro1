@@ -83,7 +83,12 @@ async function claude(system: string, messages: { role: "user" | "assistant"; co
   return text;
 }
 
-// Offline replies (used when no ANTHROPIC_API_KEY is set or the AI call fails): topic-aware, dated, in persona voice.
+// ---------------- Offline replies ----------------
+// Used when no ANTHROPIC_API_KEY is set or the AI call fails. Topic-aware (area from the question, or inherited from the
+// conversation for follow-ups like "kab tak?"), context-aware (never reuses a template already used in this session: each
+// reply stores the template ids it used in meta.tpl), persona-aware (each astrologer has their own voice) and chart-aware
+// (rashi, lagna, the planet in the area's house, current dasha, Jupiter's transit). Windows come from fixedWindows, so the
+// dates match Home, predictions and earlier chats. Safe: no medical, legal or financial guarantees, no paid remedies.
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 type Win = { from: string; to: string };
 // "29 Dec 2026 se 2 Feb 2027" (or "10 Jan se 25 Feb 2027" within one year). parseWindows() reads both forms back.
@@ -96,38 +101,432 @@ function freshWindow(uid: string, area: string): Win {
   const seed = seedOf(`${uid}|${area}`), from = addDays(istDate(), 12 + (seed % 20));
   return { from, to: addDays(from, 30 + (seed % 25)) };
 }
-// Offline reply. `fixed` = this user's upcoming predictions by area: an area that already has one reuses its exact window.
-function offlineReply(q: string, a: any, p: any, fixed: Map<string, Win>) {
-  const c = p?.chart || {}, name = (p?.name || "").split(" ")[0] || "aap", seed = [...q].reduce((x, ch) => x + ch.charCodeAt(0), 0);
-  const t = q.toLowerCase(), area = areaOf(q);
-  const w = `${winText(fixed.get(area) || freshWindow(p?.user_id || name, area))} ke beech`;
-  const pickOne = (arr: string[]) => arr[seed % arr.length];
-  const fem = !MALE.has(a?.id);
-  if (/(suicide|khudkushi|marna chahta|marna chahti|self.?harm|jeena nahi)/.test(t))
-    return `${name}, aap jo mehsoos kar rahe hain woh bahut important hai, aur aap akele nahi hain. Abhi kundli chhodiye, kripya Tele-MANAS helpline 14416 par baat kijiye, wahan 24 ghante madad milti hai.`;
-  if (/(dosh|manglik|mangal|sade sati|shani|kaal sarp)/.test(t))
-    return `${name}, ghabraiye nahi. Aapke ${c.lagna || ""} lagna chart mein koi aisa dosh nahi jo jeevan rok de. Shanivaar ko "Om Sham Shanicharaya Namah" ka jaap aur kisi zaroorat-mand ko daan karna kaafi hai, koi mehenga upay nahi chahiye.`;
-  switch (area) {
-    case "Marriage":
-      return pickOne([`${name}, aapke 7th house par is waqt ${c.cur || "Jupiter"} dasha ka asar hai, isliye baat aage badhne ke yog ban rahe hain. ${w} rishta pakka hone ka achha samay hai, khaas kar family ke through aaya proposal.`, `Seedhi baat, ${name}: shaadi ke yog hain aur der nahi hai. ${w} Venus aapke ${c.rashi || "chandra"} rashi se shubh sthiti mein rahega, us waqt jo baat chalegi woh tikegi.`]);
-    case "Love":
-      return pickOne([`${name}, main jhooti umeed nahi ${fem ? "dungi" : "dunga"}. Aapke chart mein 5th house abhi thoda bhaari hai, par ${w} Venus ka gochar baat-cheet ka darwaza kholega. Pehla message aap bhej sakte ho, bas pressure mat dalna.`, `Dil ki baat samajh ${fem ? "rahi" : "raha"} hoon. ${c.rashi || "Aapki"} rashi ke liye ${w} ka samay emotional clarity laayega, us waqt jo faisla loge woh sahi hoga.`]);
-    case "Career":
-      return pickOne([`${name}, aapke 10th house ko abhi Saturn ka support mil raha hai. ${w} naye offer ya promotion ki baat banne ke strong yog hain, us waqt interviews mein confident rehna.`, `Career mein growth ka pattern saaf hai. ${c.cur || "Current"} mahadasha mein mehnat ka phal der se par pakka milta hai, aur ${w} ek achha mauka saamne aayega.`]);
-    case "Business":
-      return `${name}, 10th aur 7th house ke hisaab se karobaar mein ${w} nayi deal ya badhat ke yog hain. Bade nivesh ka faisla kisi financial expert se poochkar hi lena, main sirf samay bata ${fem ? "sakti" : "sakta"} hoon.`;
-    case "Money":
-      return pickOne([`${name}, 2nd aur 11th house ke hisaab se ${w} aamdani badhne ke yog hain. Bada investment ka faisla kisi financial expert se poochkar hi lena, main sirf samay bata ${fem ? "sakti" : "sakta"} hoon.`, `Paisa aayega, bas sahi samay par. ${w} ruka hua paisa wapas aane ya naye source khulne ke yog dikh rahe hain.`]);
-    case "Foreign settlement":
-      return `${name}, aapke 12th house mein Rahu ka prabhav videsh yatra ke yog banata hai. ${w} visa ya bahar se judi koi achhi khabar aa sakti hai, documents pehle se taiyar rakhiye.`;
-    case "Studies":
-      return `${name}, 5th house aur Budh (Mercury) ki sthiti padhai ke liye achhi hai. ${w} exams ya admission mein mehnat ka poora phal milne ke yog hain, roz ka routine mat todiye.`;
-    case "Health":
-      return `${name}, sehat ke liye doctor ki salah sabse pehle. Kundli ke hisaab se ${w} energy behtar rahegi; roz thodi der dhoop aur walk se faayda hoga.`;
-    case "Family":
-      return `${name}, aapke 4th house par Moon ki drishti ghar mein shanti la rahi hai. ${w} parivaar mein koi achhi khabar ya milan ka yog hai, chhoti baaton ko dil par mat lijiye.`;
+
+type Turn = { role: string; content: string; meta?: any };
+type RX = {
+  n: string; g: (f: string, m: string) => string; u: (f: string, m: string) => string; W: string; win: string; hn: string;
+  occ: string; pnote: string; pk: string; dasha: string; dashaTo: string; rashi: string; lagna: string; ju: string; meaning: string;
+  endMonth: string; first: string;
+};
+type TF = (x: RX) => string;
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const PL_HI: Record<string, string> = { Su: "Surya", Mo: "Chandra", Ma: "Mangal", Me: "Budh", Ju: "Guru", Ve: "Shukra", Sa: "Shani", Ra: "Rahu", Ke: "Ketu" };
+const DASHA_HI: Record<string, string> = { Sun: "Surya", Moon: "Chandra", Mars: "Mangal", Mercury: "Budh", Jupiter: "Guru", Venus: "Shukra", Saturn: "Shani", Rahu: "Rahu", Ketu: "Ketu" };
+const SIGN_LORD = ["Ma", "Ve", "Me", "Mo", "Su", "Me", "Ve", "Ma", "Ju", "Sa", "Sa", "Ju"];
+// Free remedies only: the weekday and mantra of a planet.
+const PL_MANTRA: Record<string, [string, string]> = {
+  Su: ["Ravivaar", "Om Suryaya Namah"], Mo: ["Somvaar", "Om Somaya Namah"], Ma: ["Mangalvaar", "Om Angarakaya Namah"], Me: ["Budhvaar", "Om Budhaya Namah"],
+  Ju: ["Guruvaar", "Om Brihaspataye Namah"], Ve: ["Shukravaar", "Om Shukraya Namah"], Sa: ["Shanivaar", "Om Sham Shanicharaya Namah"], Ra: ["Shanivaar", "Om Rahave Namah"], Ke: ["Mangalvaar", "Om Ketave Namah"],
+};
+const PL_NOTE: Record<string, string> = {
+  Ju: "Guru jahan baithte hain us ghar ko badhate hain", Ve: "Shukra is ghar mein mithaas aur aakarshan laate hain", Me: "Budh samajhdari aur sahi baat-cheet se kaam banwata hai",
+  Mo: "Chandra yahan mann aur bhavnaon ko seedha jodta hai", Su: "Surya yahan pehchaan aur aatmavishwas deta hai", Ma: "Mangal josh deta hai, bas jaldbaazi se bachna hai",
+  Sa: "Shani phal der se deta hai, par pakka deta hai", Ra: "Rahu achanak mauke laata hai, par har faisla soch kar lena hota hai", Ke: "Ketu andar ki seekh deta hai aur bekaar ki cheezon se door karta hai",
+};
+
+// Persona voices: leads (one per reply, never repeated in a session) and whether remedies are given as Vedic mantras.
+type Voice = { leads: TF[]; vedic: boolean };
+const VOICES: Record<string, Voice> = {
+  aarohi: { vedic: false, leads: [
+    x => `${x.n}, pehle ek gehri saans lijiye, main hoon na.`,
+    x => `Dekhiye ${x.n}, main badi behen ki tarah seedha bolungi, jhooti tasalli nahi dungi.`,
+    x => `Samajh sakti hoon ${x.n}, yeh sawaal dil se aaya hai.`,
+    x => `Sach bataun toh ${x.n}, aapka chart utna mushkil nahi jitna aap soch ${x.u("rahi", "rahe")} hain.`,
+    x => `Achha kiya jo poocha, ${x.n}.`,
+    x => `${x.n}, aapki baat sun kar mujhe apni chhoti behen yaad aa gayi, isliye ekdum honest rahungi.`,
+  ] },
+  neha: { vedic: false, leads: [
+    x => `Aaram se ${x.n}, har sawaal ka jawab dheere dheere khulta hai.`,
+    x => `${x.n}, aapki baat maine dhyan se padhi.`,
+    x => `Ghabraiye mat ${x.n}, ghar ki tarah kundli bhi thoda dheeraj maangti hai.`,
+    x => `Bahut pyaara sawaal hai, ${x.n}.`,
+    x => `${x.n}, main aapko poori baat aaram se samjhati hoon.`,
+    x => `Parivaar ki tarah sochiye ${x.n}, sab ek doosre se jude hain.`,
+  ] },
+  meera: { vedic: false, leads: [
+    x => `Seedha hisaab rakhte hain, ${x.n}.`,
+    x => `Chaliye ${x.n}, timing aur planning dono dekhte hain.`,
+    x => `Practical baat karti hoon, ${x.n}.`,
+    x => `Achha ${x.n}, isko ek plan ki tarah dekhte hain.`,
+    x => `${x.n}, emotions ek taraf, chart ka hisaab doosri taraf.`,
+    x => `Numbers ki tarah saaf bataungi, ${x.n}.`,
+  ] },
+  komal: { vedic: false, leads: [
+    x => `Chalo ${x.n}, seedha point par aate hain!`,
+    x => `Bahut sahi sawaal, ${x.n}!`,
+    x => `${x.n}, energy high rakhiye, chart kaafi kuch keh raha hai.`,
+    x => `Dekhiye ${x.n}, main motivate bhi karungi aur sach bhi bataungi.`,
+    x => `Okay ${x.n}, isko clear karte hain.`,
+    x => `${x.n}, aapke chart mein dum hai, bas sahi timing chahiye.`,
+  ] },
+  vishnu: { vedic: true, leads: [
+    x => `Kalyan ho, ${x.n} beta.`,
+    x => `Hari Om, ${x.n}. Aapki kundli dhyan se dekhi hai.`,
+    x => `${x.n} beta, shanti se suniye.`,
+    x => `Ishwar ki kripa se raasta saaf dikh raha hai, ${x.n}.`,
+    x => `Dekhiye ${x.n}, grah disha dikhate hain, chalna humein khud padta hai.`,
+    x => `Shubh ho ${x.n}, aapka prashn uchit hai.`,
+  ] },
+  jyotish: { vedic: true, leads: [
+    x => `${x.n}, dheeraj se suniye.`,
+    x => `Shastra kehte hain samay hi sabse bada guru hai, ${x.n}.`,
+    x => `Aapka prashn uchit hai, ${x.n}.`,
+    x => `${x.n}, kundli ka santulan dekh kar hi bolunga.`,
+    x => `Vichaar karke batata hoon, ${x.n}.`,
+    x => `${x.n}, jaldi ka jawab nahi, sahi jawab dunga.`,
+  ] },
+  rhea: { vedic: false, leads: [
+    x => `Okay ${x.n}, honestly batati hoon.`,
+    x => `Yaar ${x.n}, yeh wala sawaal mujhe bhi interesting laga.`,
+    x => `Arre ${x.n}, tension mat lo.`,
+    x => `Suno ${x.n}, vibe kaafi positive hai.`,
+    x => `${x.n}, seedhi baat bolun toh scene achha hai.`,
+    x => `Haan ${x.n}, main samajh gayi tum kya poochna chahte ho.`,
+  ] },
+};
+const DEFAULT_VOICE: Voice = { vedic: false, leads: [
+  x => `${x.n}, aapka sawaal achha hai.`, x => `Dekhiye ${x.n}, chart saaf bol raha hai.`, x => `${x.n}, dhyan se suniye.`,
+  x => `Seedha jawab, ${x.n}.`, x => `Achha ${x.n}, dekhte hain.`, x => `${x.n}, aapki kundli mere saamne hai.`,
+] };
+
+// Bank per area: openers, bodies (always carry the dated window), free tips, closing questions.
+type Bank = { o: TF[]; b: TF[]; t: TF[]; c: TF[] };
+const BANK: Record<string, Bank> = {
+  Love: {
+    o: [x => `Dil ke maamle mein chart kaafi kuch saaf bata raha hai.`, x => `Pyaar ka sawaal hai, toh 5th house aur Shukra dono dekhne padenge.`, x => `Rishte ki baat hai, isliye main ise halke mein nahi ${x.g("lungi", "lunga")}.`, x => `Aapki love life ka pattern samajh aa raha hai.`, x => `Is rishte ko lekar aapki bechaini samajh aati hai.`],
+    b: [
+      x => `${cap(x.occ)}. ${x.pnote}, isliye ${x.W} baat-cheet ka darwaza khulega.`,
+      x => `${x.rashi} rashi ka mann gehra hota hai, aur abhi ${x.dasha} ki dasha mein bhavnaayein tez hain. ${cap(x.W)} jo faisla dil aur dimaag dono se loge, woh tikega.`,
+      x => `Guru abhi gochar mein aapke ${x.ju} house se guzar rahe hain, jo rishton mein clarity laata hai. ${cap(x.W)} saamne wale ka asli mann saaf dikhega.`,
+      x => `${x.lagna} lagna walon ke liye pyaar mein dheeraj hi sabse badi taakat hai. ${cap(x.W)} ek seedhi, honest baat-cheet rishte ko nayi disha de sakti hai.`,
+      x => `Timing ki baat karun toh ${x.W} ka samay sabse anukool hai, khaas kar ${x.endMonth} se pehle. Us waqt pehla kadam aap utha sakte hain, bas pressure mat daaliyega.`,
+    ],
+    t: [x => `Ek chhoti si baat: kisi ka message aane ka intezaar karne ke bajaye apne din ko apne hisaab se jiyiye.`, x => `Jo baat dil mein hai, use likh kar ek din rakhiye, phir bhejiye.`, x => `Shukravaar ko apne aap ke liye kuch achha kijiye, mann halka rahega.`, x => `Purani baaton ko baar baar dohraane se bachiye, nayi shuruaat ke liye jagah banaiye.`],
+    c: [x => `Aap abhi kisi rishte mein hain ya kisi ka intezaar kar ${x.u("rahi", "rahe")} hain?`, x => `Saamne wale ka naam ka pehla akshar bataiye, toh main milaan aur gehraai se dekh ${x.g("sakti", "sakta")} hoon.`, x => `Aapko sabse zyada kis baat ka darr hai, doori ka ya bharose ka?`, x => `Kya aap is rishte ko shaadi tak le jaana chahte hain?`, x => `Aakhri baar aapki khul kar baat kab hui thi?`],
+  },
+  Marriage: {
+    o: [x => `Shaadi ka sawaal hai, toh 7th house sabse pehle dekhna padega.`, x => `Vivah ke yog ki baat karein toh tasveer achhi hai.`, x => `Seedhi baat, shaadi ke yog hain aur bahut der nahi hai.`, x => `Rishte ki timing aapke chart mein kaafi saaf dikh rahi hai.`, x => `Shaadi zindagi ka bada faisla hai, isliye dhyan se ${x.g("bataungi", "bataunga")}.`],
+    b: [
+      x => `${cap(x.occ)}. ${x.pnote}, aur ${x.W} rishta pakka hone ya baat aage badhne ka achha samay hai.`,
+      x => `Abhi ${x.dasha} ki mahadasha chal rahi hai (${x.dashaTo} tak), jo 7th house ko sahara deti hai. ${cap(x.W)} family ke through aaya proposal khaas dhyan dene layak hoga.`,
+      x => `Guru ka gochar abhi aapke ${x.ju} house mein hai aur ${x.rashi} rashi ke liye yeh shubh sanket hai. ${cap(x.W)} jo baat chalegi, woh tikegi.`,
+      x => `${x.lagna} lagna mein shaadi thodi soch-samajh kar hoti hai, aur yeh achhi baat hai. ${cap(x.W)} dono pariwaron ki baat-cheet aage badhne ke yog hain.`,
+      x => `Mere hisaab se ${x.W} ka samay sabse strong hai, khaas kar ${x.endMonth} ke aas paas. Us waqt koi milne-julne ka plan bane toh mana mat kijiye.`,
+    ],
+    t: [x => `Ghar walon se apni pasand-napasand pehle hi saaf baat kar lijiye, baad mein aasaani hogi.`, x => `Guruvaar ko kisi bade ka aashirwad lijiye, mann ko bharosa milta hai.`, x => `Kundli milaan se zyada zaroori hai ki aap dono ki soch milti ho, us par dhyan dijiye.`, x => `Jaldbaazi mein haan mat kahiye, do-teen mulaqat ke baad faisla lijiye.`],
+    c: [x => `Aap arranged soch ${x.u("rahi", "rahe")} hain ya love marriage?`, x => `Abhi kahin baat chal rahi hai ya shuruaat karni hai?`, x => `Ghar walon ki taraf se koi pressure hai kya?`, x => `Aapko partner mein sabse zaroori kya lagta hai?`, x => `Kya kisi khaas rishte ke baare mein poochna chahte hain?`],
+  },
+  Career: {
+    o: [x => `Career ki baat karein toh tasveer kaafi saaf hai.`, x => `Naukri ka sawaal hai, toh 10th house aur Shani dono dekhte hain.`, x => `Kaam ke maamle mein aapka chart dheema nahi, bas sahi timing maangta hai.`, x => `Job ka pattern main aapke chart mein dekh ${x.g("rahi", "raha")} hoon.`, x => `Career mein growth ka sanket saaf hai.`],
+    b: [
+      x => `${cap(x.occ)}. ${x.pnote}, isliye ${x.W} naye offer ya promotion ki baat banne ke strong yog hain.`,
+      x => `Abhi ${x.dasha} ki mahadasha chal rahi hai (${x.dashaTo} tak), jo mehnat ka seedha hisaab rakhti hai. ${cap(x.W)} interview ya nayi zimmedari ka mauka saamne aayega.`,
+      x => `Guru abhi gochar mein aapke ${x.ju} house se guzar rahe hain aur 10th house ko sahara de rahe hain. ${cap(x.W)} jo offer aaye, use halke mein mat lijiye.`,
+      x => `${x.lagna} lagna walon ka career dheere chalta hai par tikta hai, aur ${x.occ}. ${cap(x.W)} senior se apni baat rakhne ka sahi samay hai.`,
+      x => `Timing seedhi bataun toh ${x.W} ka samay sabse strong hai, khaas kar uske pehle do hafte. Us waqt resume update karke do-teen jagah apply karna faydemand rahega.`,
+    ],
+    t: [x => `Roz subah 15 minute apne skill par lagaiye, yeh window aane tak bada farq dikhega.`, x => `LinkedIn ya resume aaj hi update kar lijiye, mauka achanak aata hai.`, x => `Office mein kisi se behas mein mat padiye, abhi chupchaap kaam bolne dijiye.`, x => `Apne kaam ki ek list banaiye jo aapne is saal achieve kiya, appraisal ya interview mein kaam aayegi.`],
+    c: [x => `Abhi aap job mein hain ya switch dhoondh ${x.u("rahi", "rahe")} hain?`, x => `Aapki field kaunsi hai, private, sarkari ya apna kuch?`, x => `Kya koi interview ya offer abhi pending hai?`, x => `Aapko promotion chahiye ya poori nayi company?`, x => `Is window mein aap kis role ya shehar ko target kar ${x.u("rahi", "rahe")} hain?`],
+  },
+  Money: {
+    o: [x => `Paise ki baat hai, toh 2nd aur 11th house dekhte hain.`, x => `Aamdani ke maamle mein chart kaafi kuch bata raha hai.`, x => `Dhan ka sawaal hai, isliye hisaab se ${x.g("bataungi", "bataunga")}.`, x => `Paisa aayega, bas sahi samay par.`, x => `Aapke dhan bhaav ki sthiti saaf dikh rahi hai.`],
+    b: [
+      x => `${cap(x.occ)}. ${x.pnote}, isliye ${x.W} aamdani badhne ya ruka hua paisa aane ke yog hain.`,
+      x => `Abhi ${x.dasha} ki mahadasha hai (${x.dashaTo} tak), jo dheere par sthir laabh deti hai. ${cap(x.W)} naya source khulne ke yog dikh rahe hain.`,
+      x => `Guru ka gochar aapke ${x.ju} house se ho raha hai, jo ${x.rashi} rashi ke liye laabh ka sanket hai. ${cap(x.W)} purani mehnat ka paisa haath aa sakta hai.`,
+      x => `${x.lagna} lagna walon ke liye bachat hi asli taakat hai. ${cap(x.W)} kamai badhegi, par kharch bhi saath badh sakta hai, isliye budget pehle bana lijiye.`,
+      x => `Seedha bataun toh ${x.W} paise ke liye sabse achha samay hai, khaas kar ${x.endMonth} ke aas paas. Us waqt koi deal ya negotiation ho toh aatmavishwas se kijiye.`,
+    ],
+    t: [x => `Har mahine aamdani ka ek chhota hissa pehle hi alag rakh dijiye, chahe kitna bhi kam ho.`, x => `Udhaar dene se pehle likhit mein baat kar lijiye.`, x => `Guruvaar ko kisi zaroorat-mand ko khana khilaiye, mann ko shanti milti hai.`, x => `Ek hafte ka kharch likhiye, khud dikh jayega paisa kahan ja raha hai.`],
+    c: [x => `Aapki kamai naukri se hai ya karobaar se?`, x => `Koi khaas kharch ya karz hai jiski chinta hai?`, x => `Kya kisi ruke hue paise ka intezaar hai?`, x => `Aap bachat badhana chahte hain ya aamdani ka naya zariya?`, x => `Kya koi bada kharch, jaise ghar ya gaadi, plan mein hai?`],
+  },
+  "Foreign settlement": {
+    o: [x => `Videsh ka sawaal hai, toh 12th house aur Rahu dekhne padenge.`, x => `Bahar jaane ke yog aapke chart mein dikh rahe hain.`, x => `Visa aur videsh ki baat karein toh disha saaf hai.`, x => `Door ki yatra ka sanket aapki kundli mein hai.`, x => `Videsh settle hona bada kadam hai, isliye dhyan se dekh ${x.g("rahi", "raha")} hoon.`],
+    b: [
+      x => `${cap(x.occ)}. ${x.pnote}, aur ${x.W} visa ya bahar se judi koi achhi khabar aa sakti hai.`,
+      x => `Abhi ${x.dasha} ki mahadasha hai (${x.dashaTo} tak), jo badlav aur door ki yatra ko support karti hai. ${cap(x.W)} application aage badhne ke yog hain.`,
+      x => `Guru ka gochar aapke ${x.ju} house mein hai, jo naye desh ya shehar ke liye raasta khol sakta hai. ${cap(x.W)} interview ya documents ka kaam poora karne ka achha samay hai.`,
+      x => `${x.lagna} lagna aur ${x.rashi} rashi ka mel videsh mein mehnat ka phal deta hai. ${cap(x.W)} koi offer ya admission ki khabar aa sakti hai.`,
+      x => `Timing bataun toh ${x.W} ka samay sabse anukool hai. Us waqt tak documents, IELTS ya jo bhi chahiye, taiyaar rakhiye.`,
+    ],
+    t: [x => `Documents ki ek checklist bana lijiye aur har hafte ek kaam poora kijiye.`, x => `Kisi bhi agent ko paise dene se pehle uski poori jaanch kijiye.`, x => `Jis desh ja rahe hain, wahan ke logon se pehle se baat shuru kar dijiye.`, x => `Roz thodi der us desh ki bhasha ya kaam ki skill par lagaiye.`],
+    c: [x => `Aap padhai ke liye jaana chahte hain ya naukri ke liye?`, x => `Kaunsa desh aapke mann mein hai?`, x => `Kya visa ya application abhi process mein hai?`, x => `Aap kuch saal ke liye jaana chahte hain ya hamesha ke liye?`, x => `Family is faisle mein aapke saath hai kya?`],
+  },
+  Studies: {
+    o: [x => `Padhai ka sawaal hai, toh 5th house aur Budh dekhte hain.`, x => `Exams ki baat karein toh chart achha sanket de raha hai.`, x => `Vidya ke maamle mein aapki kundli mazboot hai.`, x => `Mehnat ka phal padhai mein zaroor milega, chaliye timing dekhte hain.`, x => `Admission aur result, dono ka pattern dikh raha hai.`],
+    b: [
+      x => `${cap(x.occ)}. ${x.pnote}, aur ${x.W} exams ya admission mein mehnat ka poora phal milne ke yog hain.`,
+      x => `Abhi ${x.dasha} ki mahadasha hai (${x.dashaTo} tak), jo focus maangti hai. ${cap(x.W)} result ya selection ki achhi khabar aa sakti hai.`,
+      x => `Guru aapke ${x.ju} house se gochar kar rahe hain, jo seekhne ki shakti badhata hai. ${cap(x.W)} revision ka sabse fayde wala samay hai.`,
+      x => `${x.rashi} rashi walon ki yaaddasht achhi hoti hai, bas routine tootna nahi chahiye. ${cap(x.W)} aapki mehnat dikhne lagegi.`,
+      x => `Seedhi timing: ${x.W} padhai ke liye sabse strong samay hai. Us waqt naye topic se zyada mock test aur revision par dhyan dijiye.`,
+    ],
+    t: [x => `Roz ek hi samay par padhne baithiye, dimaag apne aap focus karna seekh jayega.`, x => `Phone ko padhai ke waqt doosre kamre mein rakhiye.`, x => `Budhvaar ko naya topic shuru kijiye, aur raat ko 7 ghante neend zaroor lijiye.`, x => `Har hafte ek mock test dijiye aur galtiyan ek copy mein likhiye.`],
+    c: [x => `Aap kis exam ki taiyari kar ${x.u("rahi", "rahe")} hain?`, x => `Result ka intezaar hai ya abhi taiyari chal rahi hai?`, x => `Kaunsa subject sabse zyada pareshan karta hai?`, x => `Aapka sapna kaunsa college ya course hai?`, x => `Kya aap padhai ke saath kaam bhi kar ${x.u("rahi", "rahe")} hain?`],
+  },
+  Health: {
+    o: [x => `Sehat ke liye sabse pehle doctor ki salah, kundli sirf energy ka samay batati hai.`, x => `Swasthya ki baat hai, toh lagna aur 6th house dekhte hain, par ilaaj doctor hi karenge.`, x => `Sehat ka sawaal hai, main sirf apni energy aur routine ki baat ${x.g("karungi", "karunga")}.`, x => `Tabiyat ke liye pehle doctor, phir grah, yahi sahi kram hai.`, x => `Aapki energy ka pattern chart mein dikh raha hai.`],
+    b: [
+      x => `${cap(x.occ)}. ${x.pnote}, aur ${x.W} aapki energy aur mann dono behtar rehne ke yog hain.`,
+      x => `Abhi ${x.dasha} ki mahadasha hai (${x.dashaTo} tak), jo routine par zyada dhyan maangti hai. ${cap(x.W)} achhi aadatein shuru karne ka sabse achha samay hai.`,
+      x => `Guru aapke ${x.ju} house se gochar kar rahe hain, jo dheere dheere sudhaar ka sanket hai. ${cap(x.W)} aap khud ko zyada halka mehsoos karenge.`,
+      x => `${x.lagna} lagna walon ko neend aur khaane ka samay theek rakhna sabse zyada fayda deta hai. ${cap(x.W)} energy ka graph upar jaane ke yog hain.`,
+      x => `Timing ki baat karun toh ${x.W} ka samay sehat sudhaarne ke liye anukool hai. Us waqt doctor ka bataya routine poori niyam se follow kijiye.`,
+    ],
+    t: [x => `Roz subah 10 minute dhoop aur halki walk kijiye, yeh bilkul free hai aur kaam karta hai.`, x => `Raat ko sone se aadha ghanta pehle phone band kar dijiye.`, x => `Din mein 8 glass paani aur 5 minute gehri saans, bas itna shuru kijiye.`, x => `Ravivaar ko suraj ko jal chadhaiye aur thodi der shaant baithiye, mann halka rahega.`],
+    c: [x => `Kya aapne haal hi mein doctor se checkup karwaya hai?`, x => `Neend aur thakaan mein se kya zyada pareshan karta hai?`, x => `Kya kaam ka stress bhi isme ek wajah hai?`, x => `Aapka din ka routine kaisa hai, subah kitne baje uthte hain?`, x => `Kya family mein kisi aur ki sehat ki chinta hai?`],
+  },
+  Family: {
+    o: [x => `Parivaar ka sawaal hai, toh 4th house aur Chandra dekhte hain.`, x => `Ghar ki baat hai, isliye dil se ${x.g("bataungi", "bataunga")}.`, x => `Family ke maamle mein chart shaanti ki taraf ishaara kar raha hai.`, x => `Ghar-parivaar ka pattern saaf dikh raha hai.`, x => `Rishton mein thodi khatas aati jaati rehti hai, chaliye chart dekhte hain.`],
+    b: [
+      x => `${cap(x.occ)}. ${x.pnote}, aur ${x.W} parivaar mein koi achhi khabar ya milan ka yog hai.`,
+      x => `Abhi ${x.dasha} ki mahadasha hai (${x.dashaTo} tak), jo ghar ke faislon mein aapki bhoomika badhati hai. ${cap(x.W)} purani galatfehmi door hone ke yog hain.`,
+      x => `Guru aapke ${x.ju} house se gochar kar rahe hain, jo ghar mein shubh kaam ka sanket hai. ${cap(x.W)} family ke saath koi achha mauka aa sakta hai.`,
+      x => `${x.rashi} rashi walon ka parivaar se gehra lagaav hota hai, isliye chhoti baatein bhi chubhti hain. ${cap(x.W)} rishton mein mithaas lautne ke yog hain.`,
+      x => `Timing bataun toh ${x.W} ka samay ghar ke liye sabse achha hai. Us waqt koi zaroori baat ya faisla ho toh sabko saath bitha kar kijiye.`,
+    ],
+    t: [x => `Hafte mein ek baar sab saath baith kar khana khaiye, phone door rakh kar.`, x => `Somvaar ko maa ya ghar ki kisi badi aurat ka aashirwad lijiye.`, x => `Gusse mein jawab dene se pehle das tak ginti kijiye, bahut farq padega.`, x => `Jis se baat band hai, use sirf ek chhota sa message bhejiye, shuruaat wahi se hogi.`],
+    c: [x => `Pareshani kis rishte ko lekar zyada hai, maa-papa, bhai-behen ya sasural?`, x => `Kya ghar mein koi bada faisla atka hua hai?`, x => `Aap sabse zyada kis se baat karna chahte hain par kar nahi paa ${x.u("rahi", "rahe")}?`, x => `Kya ghar badalne ya naya ghar lene ka bhi vichaar hai?`, x => `Bachchon se judi koi chinta hai kya?`],
+  },
+  General: {
+    o: [x => `Aapka sawaal achha hai, poori kundli ko saath dekhte hain.`, x => `Jeevan ki disha ka sawaal hai, toh lagna aur dasha dekhte hain.`, x => `Badi tasveer dekhein toh chart positive hai.`, x => `Aapke chart mein ek mod aata dikh raha hai.`, x => `Kundli ka saar ek line mein bataun toh, samay aapke saath aa raha hai.`],
+    b: [
+      x => `Abhi ${x.dasha} ki mahadasha chal rahi hai (${x.dashaTo} tak), aur ${x.W} cheezein aapke paksh mein ghoomengi.`,
+      x => `${cap(x.occ)}. ${x.pnote}, isliye ${x.W} naya kaam shuru karne ka sahi samay hai.`,
+      x => `Guru ka gochar aapke ${x.ju} house mein hai, jo ${x.rashi} rashi ke liye shubh sanket hai. ${cap(x.W)} jo kaam aap taal rahe the, woh aage badhega.`,
+      x => `${x.lagna} lagna walon mein andar ki taakat zyada hoti hai. ${cap(x.W)} aapko apni mehnat ka saaf nateeja dikhega.`,
+      x => `Seedha jawab: ${x.W} ka samay aapke liye shubh hai. Bas pehla kadam aapko uthana hoga.`,
+    ],
+    t: [x => `Subah uth kar din ke teen zaroori kaam likh lijiye, mann saaf rahega.`, x => `Har din 5 minute chup baith kar saans par dhyan dijiye.`, x => `Kisi ek purane adhoore kaam ko is hafte poora kijiye.`, x => `Apne se chhote kisi ki madad kijiye, yeh sabse saral upay hai.`],
+    c: [x => `Thoda aur bataiye, abhi sabse zyada chinta kis cheez ki hai?`, x => `Career, pyaar, paisa ya parivaar, kis par pehle baat karein?`, x => `Kya koi khaas faisla hai jo aap lena chahte hain?`, x => `Pichhle kuch mahine aapke kaise rahe?`, x => `Aapke mann mein koi khaas taarikh ya mauka hai?`],
+  },
+};
+BANK.Business = {
+  o: [x => `Karobaar ki baat hai, toh 7th aur 10th house dono dekhte hain.`, x => `Business ke maamle mein chart kaafi active hai.`, x => `Dhandhe ka sawaal hai, isliye hisaab se ${x.g("bataungi", "bataunga")}.`, x => `Aapke karobaar ka pattern saaf dikh raha hai.`, x => `Business mein growth ka sanket hai, bas timing sahi chahiye.`],
+  b: [
+    x => `${cap(x.occ)}. ${x.pnote}, isliye ${x.W} nayi deal ya badhat ke yog hain.`,
+    x => `Abhi ${x.dasha} ki mahadasha hai (${x.dashaTo} tak), jo karobaar mein dheere par pakki badhat deti hai. ${cap(x.W)} naye client ya partner ki baat ban sakti hai.`,
+    x => `Guru aapke ${x.ju} house se gochar kar rahe hain, jo vyapar ke liye shubh sanket hai. ${cap(x.W)} ruka hua payment ya order aa sakta hai.`,
+    x => `${x.lagna} lagna walon ko partnership mein saaf likha-padhi se fayda hota hai. ${cap(x.W)} koi agreement karna ho toh achha samay hai.`,
+    x => `Timing bataun toh ${x.W} karobaar ke liye sabse strong samay hai. Us waqt marketing ya naye customer par zyada dhyan dijiye.`,
+  ],
+  t: [x => `Har deal likhit mein kijiye, chahe saamne wala kitna bhi apna ho.`, x => `Hafte ka hisaab har Shanivaar ko khud check kijiye.`, x => `Naye kaam ki shuruaat Budhvaar ya Guruvaar ko kijiye, mann ko bharosa rehta hai.`, x => `Kharch aur udhaar ki ek alag diary rakhiye.`],
+  c: [x => `Aapka karobaar kis cheez ka hai?`, x => `Kya koi partnership ya nayi deal saamne hai?`, x => `Abhi sabse badi dikkat cash flow hai ya customer?`, x => `Business naya hai ya kuch saal purana?`, x => `Kya aap ise badhana chahte hain ya kuch naya shuru karna?`],
+};
+// Second and later replies on the same area: refer back instead of opening fresh.
+const AGAIN: TF[] = [
+  x => `Isi baat par ek aur pehlu dekhte hain.`, x => `Jo maine pehle kaha, uske aage ki baat ${x.g("batati", "batata")} hoon.`, x => `Usi window ko thoda aur khol kar dekhte hain.`,
+  x => `Haan, isi topic par ek aur zaroori cheez.`, x => `Pichhli baat se judi ek detail aur.`,
+];
+const WHEN: TF[] = [
+  x => `Seedha samay bataun toh ${x.meaning} ke liye ${x.W} ka samay sabse anukool hai.`,
+  x => `Aapke ${x.meaning} ka sabse achha samay ${x.W} hai, aur yeh taarikh main ${x.g("badlungi", "badlunga")} nahi, yahi aapke chart mein likhi hai.`,
+  x => `Taarikh poochi hai toh taarikh hi ${x.g("dungi", "dunga")}: ${x.W}, khaas kar ${x.endMonth} ke aas paas.`,
+];
+const SURE: TF[] = [
+  x => `Sach kahun toh jyotish disha aur samay batata hai, 100% guarantee koi nahi de sakta. Chart ke hisaab se ${x.W} ka samay sabse anukool hai, baaki aapki koshish tay karegi.`,
+  x => `Main jhooti guarantee nahi ${x.g("dungi", "dunga")}. Itna zaroor ${x.g("kahungi", "kahunga")} ki ${x.W} grah aapke saath hain, us waqt mehnat dugna phal degi.`,
+  x => `Pakka sirf mehnat hoti hai, grah sirf mauka dete hain. Aur woh mauka ${x.W} sabse saaf dikh raha hai.`,
+];
+const PAID_NO: TF[] = [
+  x => `Iske liye koi mehenga ratna, puja ya paid upay zaroori nahi hai, aur main aisa kuch suggest nahi ${x.g("karti", "karta")}.`,
+  x => `Ratna ya puja par paisa kharch karne ki zaroorat nahi, saral upay hi kaafi hain.`,
+  x => `Mehenge upay ki baat koi kare toh sambhal jaiye, grah paise se nahi, niyam se khush hote hain.`,
+];
+const THANKS: TF[] = [
+  x => `Aapka bhi shukriya, ${x.n}. Aapka window ${x.win} hai, app shuru hone se pehle yaad dila dega.`,
+  x => `Khush rahiye ${x.n}. Jab bhi mann ho, wapas aaiyega, main yahin ${x.g("milungi", "milunga")}.`,
+  x => `Shukriya ${x.n}! Bas dheeraj rakhiye aur apna kaam karte rahiye, samay aapke saath hai.`,
+];
+
+// Life area of the conversation: the question's own area, else (for a follow-up like "kab tak?") the last area discussed.
+const GENERAL_RX = /(future|bhavishya|life|jeevan|zindagi|overall|sab kuch|poori kundli|भविष्य|जीवन)/i;
+function convArea(q: string, prior: Turn[]) {
+  const own = areaOf(q);
+  if (own !== "General" || GENERAL_RX.test(q)) return own;
+  for (let i = prior.length - 1; i >= 0; i--) {
+    const m = prior[i];
+    if (m.role === "assistant" && m.meta?.area && m.meta.area !== "General") return m.meta.area as string;
+    if (m.role === "user") { const x = areaOf(m.content); if (x !== "General") return x; }
   }
-  return pickOne([`${name}, aapka sawaal achha hai. ${c.cur || "Aapki"} mahadasha mein badlav ka samay chal raha hai, aur ${w} cheezein aapke paksh mein ghoomengi. Thoda aur bataiye, kis cheez ki sabse zyada chinta hai?`, `${a?.first_name || "Main"} ki taraf se seedha jawab: ${w} ka samay aapke liye shubh hai, Jupiter aapke ${c.rashi || ""} rashi ko support kar raha hai. Bas pehla kadam aapko uthana hoga.`]);
+  return "General";
+}
+const INTENTS: [RegExp, string][] = [
+  [/(ratna|gemstone|\bstones?\b|pukhraj|neelam|panna|anguthi|\bring\b|puja|pooja|havan|yantra|tabeez|रत्न|पूजा|हवन)/i, "paid"],
+  [/(upay|upaay|remed|kya karu|kya karun|kya karna chahiye|kya kare|what should i do|उपाय)/i, "remedy"],
+  [/(pakka|\bsure\b|guarantee|100 ?%|confirm|sach me|sach mein|पक्का)/i, "sure"],
+  [/(human|insaan|real person|\bbot\b|robot|\bai ho\b|are you (an )?ai|asli ho)/i, "human"],
+  [/^\s*(thanks|thank you|thank u|thx|shukriya|dhanyavaad|dhanyawad|ok+|okay|theek hai|thik hai|bye|धन्यवाद|शुक्रिया)[\s.!]*$/i, "thanks"],
+  [/^\s*(hi+|hello|hey|namaste|namaskar|pranam|नमस्ते|प्रणाम)[\s.!]*$/i, "hello"],
+  [/(\bkab\b|\bwhen\b|kitne din|kitna time|कब)/i, "when"],
+];
+const MED_RX = /(cancer|tumou?r|surgery|operation|hospital|dawai|dawa\b|medicine|tablet|disease|bimari|pregnan|heart|diabetes|sugar|\bbp\b|depression|बीमारी|दवा)/i;
+const LEGAL_RX = /(court|\bcase\b|kanoon|legal|lawyer|vakeel|vakil|police|\bfir\b|divorce|talaq|dispute|jhagda|कोर्ट|तलाक)/i;
+const FIN_RX = /(share market|\bshares?\b|stock|crypto|bitcoin|trading|mutual fund|invest|lottery|satta|\bipo\b|nivesh|निवेश)/i;
+
+function chartFacts(p: any, area: string, a: any, win: Win): RX {
+  const c = p?.chart || {}, fem = !MALE.has(a?.id), userFem = p?.gender === "female";
+  const [h, meaning] = AREA_HOUSE[area] || AREA_HOUSE.General;
+  const hn = h === 1 ? "1st (lagna)" : ordN(h);
+  const occ0: string[] = ((c.houses || {})[h] || []) as string[];
+  let occ: string, pk: string;
+  if (occ0.length) {
+    pk = occ0.find(k => k !== "Ra" && k !== "Ke") || occ0[0];
+    occ = `aapke ${hn} house mein ${occ0.map(k => PL_HI[k] || k).join(" aur ")} ${occ0.length > 1 ? "hain" : "hai"}`;
+  } else {
+    pk = SIGN_LORD[((c.lagS ?? 0) + h - 1) % 12];
+    const lh = (c.planets || []).find((x: any) => x.key === pk)?.house;
+    occ = `aapka ${hn} house khaali hai, iska swami ${PL_HI[pk]} hai${lh ? ` jo ${ordN(lh)} house mein baitha hai` : ""}`;
+  }
+  const juH = ((Math.floor(siderealAt("Ju", Date.now()) / 30) - (c.lagS ?? 0) + 12) % 12) + 1;
+  const to = String(c.curTo || ""), wt = winText(win);
+  return {
+    n: (p?.name || "").split(" ")[0] || "dost", g: (f, m) => (fem ? f : m), u: (f, m) => (userFem ? f : m),
+    W: `${wt} ke beech`, win: wt, hn, occ, pnote: PL_NOTE[pk] || "", pk,
+    dasha: DASHA_HI[c.cur] || c.cur || "Guru", dashaTo: to ? `${MONTHS[Number(to.slice(5, 7)) - 1]} ${to.slice(0, 4)}` : "agle kuch saal",
+    rashi: c.rashi || "aapki", lagna: c.lagna || "Aapke", ju: ordN(juH), meaning, endMonth: MONTHS[Number(win.to.slice(5, 7)) - 1],
+    first: a?.first_name || "Main",
+  };
+}
+const MANTRA_FORMS: ((day: string, m: string, daan: boolean) => string)[] = [
+  (d, m, daan) => `${d} ko "${m}" ka 108 baar jaap kijiye${daan ? " aur kisi zaroorat-mand ko thoda daan" : ""}, isme koi kharcha nahi.`,
+  (d, m) => `Har ${d} subah nahakar 11 baar "${m}" boliye, bas itna kaafi hai.`,
+  (d, m) => `${d} ko kisi zaroorat-mand ki madad kijiye aur mann mein "${m}" ka jaap kijiye, yahi sabse saral upay hai.`,
+];
+// A free mantra remedy in one of a few forms; "" once every form was used in this session.
+function mantraLine(x: RX, used?: Set<string>, tpl?: string[]) {
+  const [day, m] = PL_MANTRA[x.pk] || PL_MANTRA.Ju;
+  const daan = x.pk === "Sa" || x.pk === "Ra";
+  if (!used) return MANTRA_FORMS[0](day, m, daan);
+  const k = [0, 1, 2].find(i => !used.has(`mantra.${i}`));
+  if (k === undefined) return "";
+  used.add(`mantra.${k}`); tpl?.push(`mantra.${k}`);
+  return MANTRA_FORMS[k](day, m, daan);
+}
+const MED_LINES: TF[] = [
+  x => `Koi bhi dawai ya ilaaj ka faisla sirf doctor ki salah se kijiye, kundli ilaaj nahi hai.`,
+  x => `Sehat mein doctor ki baat sabse pehle, grah sirf saath dete hain.`,
+  x => `Checkup aur dawai doctor ke hisaab se hi chalne dijiye.`,
+  x => `Jo bhi takleef ho, use doctor ko zaroor dikhaiye, yahi sabse bada upay hai.`,
+];
+// Picks the first entry not yet used in this session (ids like "Career.b.2"), starting at a seeded position.
+function pickT(key: string, arr: TF[], seed: number, used: Set<string>): [TF, string] {
+  for (let i = 0; i < arr.length; i++) {
+    const k = (seed + i) % arr.length, id = `${key}.${k}`;
+    if (!used.has(id)) { used.add(id); return [arr[k], id]; }
+  }
+  // All used (a long chat): reuse the one used longest ago (a Set iterates in insertion order, oldest first).
+  const oldest = [...used].find(id => id.startsWith(`${key}.`) && Number(id.slice(key.length + 1)) < arr.length);
+  const k = oldest ? Number(oldest.slice(key.length + 1)) : seed % arr.length;
+  used.delete(`${key}.${k}`); used.add(`${key}.${k}`);
+  return [arr[k], `${key}.${k}`];
+}
+
+function pickNew(key: string, arr: TF[], seed: number, used: Set<string>, x: RX, tpl: string[]) {
+  for (let i = 0; i < arr.length; i++) {
+    const k = (seed + i) % arr.length, id = `${key}.${k}`;
+    if (!used.has(id)) { used.add(id); tpl.push(id); return arr[k](x); }
+  }
+  return "";
+}
+
+// q = the user's message; session = this chat session's earlier messages (oldest first, may include q as the last one).
+function offlineReply(q: string, a: any, p: any, fixed: Map<string, Win>, session: Turn[] = []): { text: string; meta: { area: string; tpl: string[] } } {
+  const prior = session.slice();
+  if (prior.length && prior[prior.length - 1].role === "user" && prior[prior.length - 1].content.trim() === q.trim()) prior.pop();
+  const t = q.toLowerCase();
+  const area = convArea(q, prior);
+  const win = fixed.get(area) || freshWindow(p?.user_id || p?.name || "", area);
+  const x = chartFacts(p, area, a, win);
+  const used = new Set<string>();
+  for (const m of prior) if (m.role === "assistant" && Array.isArray(m.meta?.tpl)) for (const id of m.meta.tpl) used.add(String(id));
+  const turn = prior.filter(m => m.role === "assistant" && !m.meta?.greeting).length;
+  const sd = (k: string) => seedOf(`${p?.user_id || x.n}|${turn}|${k}|${q}`);
+  const tpl: string[] = [];
+  const take = (key: string, arr: TF[]) => { const [f, id] = pickT(key, arr, sd(key), used); tpl.push(id); return f(x); };
+  const mantra = () => mantraLine(x, used, tpl);
+  const done = (parts: string[]) => ({ text: parts.filter(Boolean).join(" ").replace(/\s+/g, " ").trim(), meta: { area, tpl } });
+
+  if (/(suicide|khudkushi|marna chahta|marna chahti|self.?harm|jeena nahi|आत्महत्या)/.test(t))
+    return { text: `${x.n}, aap jo mehsoos kar rahe hain woh bahut important hai, aur aap akele nahi hain. Abhi kundli chhodiye, kripya Tele-MANAS helpline 14416 par baat kijiye, wahan 24 ghante madad milti hai.`, meta: { area, tpl: ["safety"] } };
+
+  const voice = VOICES[a?.id] || DEFAULT_VOICE;
+  const lead = take(`v.${a?.id || "x"}`, voice.leads);
+  const bank = BANK[area] || BANK.General;
+  const intent = INTENTS.find(([rx]) => rx.test(q))?.[1] || "";
+
+  if (/(dosh|manglik|mangal dosh|sade ?sati|shani|kaal ?sarp|दोष|मांगलिक)/i.test(q)) {
+    const d = p?.chart?.dosh || {};
+    const note = /kaal ?sarp/i.test(q) ? d.kaal_sarp?.note : /(sade ?sati|shani)/i.test(q) ? d.sade_sati?.note : d.mangal?.note;
+    tpl.push("dosh");
+    return done([lead, note || `Aapke ${x.lagna} lagna chart mein koi aisa dosh nahi jo jeevan rok de. Koi mehenga upay nahi chahiye.`, "Ghabraiye nahi, yeh darne wali baat nahi hai.", (voice.vedic && mantra()) || take(`${area}.t`, bank.t), take(`${area}.c`, bank.c)]);
+  }
+  if (intent === "hello") return done([lead, `Bataiye, pyaar, shaadi, career, paisa, parivaar ya sehat, aaj kis baare mein baat karein?`]);
+  if (intent === "human") return done([`Main ${x.first} hoon, ek AI astrologer, Vedic jyotish par trained. Jawab aapki kundli (${x.lagna} lagna, ${x.rashi} rashi) ke hisaab se hi ${x.g("deti", "deta")} hoon.`, take(`${area}.c`, bank.c)]);
+  if (intent === "thanks") return done([take("thanks", THANKS)]);
+
+  // Safety: medical questions always get a doctor line (first, if they ask about medicines or illness); Health replies get
+  // one of several doctor lines while they last; legal and money lines once per session.
+  const medQ = MED_RX.test(q);
+  const med = medQ || area === "Health" ? pickNew("med", MED_LINES, sd("med"), used, x, tpl) || (medQ ? MED_LINES[0](x) : "") : "";
+  const once = (s: string) => (prior.some(m => m.role === "assistant" && m.content.includes(s.slice(0, 30))) ? "" : s);
+  const safe = med || (LEGAL_RX.test(q) ? once(`Kanooni maamle mein kisi achhe vakeel se zaroor baat kijiye, main sirf samay ka ishaara de ${x.g("sakti", "sakta")} hoon.`) : "")
+    || (FIN_RX.test(q) || area === "Money" || area === "Business" ? once(`Paisa lagane ka faisla kisi financial expert se poochkar hi lijiye, main sirf samay bata ${x.g("sakti", "sakta")} hoon, guarantee nahi.`) : "");
+  if (medQ) return done([lead, `Dawai shuru, band ya kam karne ka faisla kabhi kundli se mat kijiye, apne doctor se hi poochiye.`, take(`${area}.b`, bank.b), take(`${area}.t`, bank.t), take(`${area}.c`, bank.c)]);
+
+  const again = prior.some(m => m.role === "assistant" && m.meta?.area === area);
+  if (intent === "paid") return done([lead, take("paid", PAID_NO), (voice.vedic && mantra()) || take(`${area}.t`, bank.t), `Aapka achha samay ${x.W} hai.`, take(`${area}.c`, bank.c)]);
+  if (intent === "remedy") return done([lead, take(`${area}.t`, bank.t), voice.vedic || area === "General" ? mantra() : "", `Yeh khaas kar ${x.W} kaam aayega.`, safe, take(`${area}.c`, bank.c)]);
+  if (intent === "sure") return done([lead, take("sure", SURE), safe, take(`${area}.c`, bank.c)]);
+  if (intent === "when") return done([lead, take("when", WHEN), take(`${area}.t`, bank.t), safe, take(`${area}.c`, bank.c)]);
+  // Default: lead + (opener | "again" line | tip) + chart body with the window + safety + closing question.
+  const second = again ? take("again", AGAIN) : turn % 2 === 1 ? take(`${area}.t`, bank.t) : take(`${area}.o`, bank.o);
+  return done([lead, second, take(`${area}.b`, bank.b), safe, voice.vedic && !safe && turn % 2 === 0 ? mantra() : "", take(`${area}.c`, bank.c)]);
+}
+
+// Cliffhanger (trial almost over) and its payoff (first message after the user chooses to continue): area-specific, varied.
+const TEASE: Record<string, string[]> = {
+  Love: ["aapke 5th house par ek aisa yog ban raha hai jo kisi purane rishte ya ek nayi shuruaat, dono mein se ek ko pakka karega", "Shukra ka ek gochar hai jo saamne wale ke mann ki ek baat khol dega jo abhi aapko nahi pata"],
+  Marriage: ["7th house par Guru ki drishti ek aisi taarikh ki taraf ishaara kar rahi hai jab rishte ki baat family tak pahunch sakti hai", "aapki kundli mein vivah ka ek khaas yog hai jo saal mein sirf ek baar khulta hai"],
+  Career: ["10th house mein ek aisa mod hai jahan do raaste saath aa sakte hain, aur sahi chunav se poore saal ka farq padega", "Shani aur Guru milkar ek aisa mauka bana rahe hain jo aapki position badal sakta hai"],
+  Money: ["11th house mein ek dhan yog hai jo ek khaas mahine mein active hoga, par uske saath ek kharch ka signal bhi hai", "ruke hue paise se juda ek yog hai jiska sahi samay jaanna zaroori hai"],
+  Business: ["karobaar ke 7th house mein ek partnership ka yog hai jo bada ho sakta hai, agar sahi waqt par haan kaha jaaye", "ek deal ka yog hai jiska samay aur shart dono jaanna zaroori hai"],
+  "Foreign settlement": ["12th house aur Rahu ka ek mel ek khaas mahine mein videsh ka darwaza khol sakta hai", "visa se judi ek taarikh hai jo aapke chart mein saaf chamak rahi hai"],
+  Studies: ["5th house mein Budh ka ek yog hai jo result ya admission ke ek khaas hafte ko highlight kar raha hai", "padhai mein ek aisa mod hai jahan ek sahi faisla aage ke kai saal tay karega"],
+  Health: ["lagna par ek gochar hai jo aapki energy ko lekar ek achhi khabar aur ek chhoti si savdhaani, dono bata raha hai", "aapki dinchariya se juda ek yog hai jo aane wale mahino mein bada farq la sakta hai"],
+  Family: ["4th house mein ek yog hai jo ghar ke kisi bade faisle ya khushkhabri se juda hai", "parivaar ke ek rishte mein ek mod aa raha hai jiska sahi samay jaanna zaroori hai"],
+  General: ["aapki dasha mein ek aisa mod aa raha hai jo agle saal ki disha tay karega", "Guru ka ek gochar aapke jeevan ke ek bade faisle ko chhoo raha hai"],
+};
+const CLIFF: ((x: RX, tease: string) => string)[] = [
+  (x, s) => `Ek minute ${x.n}... aapke chart mein mujhe ek aur cheez dikh rahi hai jo bahut important hai. ${x.endMonth} ke aas paas ${s}. Iska sahi samay aur kya karna hai, woh main abhi detail mein ${x.g("batati", "batata")} hoon...`,
+  (x, s) => `${x.n}, ek second rukiye, yeh zaroori hai. ${cap(s)}, aur iska asar ${x.endMonth} mein sabse zyada hoga. Kis din se dhyan rakhna hai, woh main abhi ${x.g("batati", "batata")} hoon...`,
+  (x, s) => `Ek baat aur ${x.n}, jo maine abhi tak nahi kahi: Guru abhi aapke ${x.ju} house mein hain, aur ${s}. Isko kaise use karna hai, woh agle message mein ${x.g("batati", "batata")} hoon...`,
+];
+function cliffhangerText(area: string, a: any, p: any, win: Win, seed: number) {
+  const x = chartFacts(p, area, a, win), tz = TEASE[area] || TEASE.General;
+  return CLIFF[seed % CLIFF.length](x, tz[(seed >>> 3) % tz.length]);
+}
+const PAYOFF: Record<string, TF> = {
+  Love: x => `aapke rishte ka sabse ahem samay ${x.W} hai, aur ${x.endMonth} wale hafte mein saamne wale ki taraf se pehal ho sakti hai. Us waqt purani baatein mat chhediye, aaj ki baat kijiye.`,
+  Marriage: x => `${x.W} 7th house sabse zyada active rahega, aur ${x.endMonth} ke aas paas family ke through baat pakki hone ka yog hai. Us waqt ghar walon ko saath rakhiye.`,
+  Career: x => `${x.W} aapke 10th house ka sabse strong samay hai, aur ${x.endMonth} mein do raaste saamne aa sakte hain. Us waqt sirf paisa nahi, seekhne aur growth wala raasta chuniye.`,
+  Money: x => `${x.W} 11th house ka laabh yog active hai, aur ${x.endMonth} ke aas paas ruka hua paisa aa sakta hai. Bas usi waqt koi bada kharch mat kijiye, pehle bachat alag kijiye.`,
+  Business: x => `${x.W} karobaar ka sabse strong samay hai, aur ${x.endMonth} ke aas paas ek partnership ya deal ki baat aayegi. Har shart likhit mein lijiye, tab haan kahiye.`,
+  "Foreign settlement": x => `${x.W} 12th house sabse active rahega, aur ${x.endMonth} ke aas paas visa ya offer ki khabar aa sakti hai. Documents abhi se poore rakhiye.`,
+  Studies: x => `${x.W} padhai ka sabse fayde wala samay hai, aur ${x.endMonth} wale hafte mein result ya selection ki khabar ka yog hai. Us se pehle ke do hafte sirf revision kijiye.`,
+  Health: x => `${x.W} aapki energy sabse achhi rahegi, aur ${x.endMonth} tak nayi aadat pakki karne ka yog hai. Savdhaani bas itni ki neend aur khaane ka samay na bigde, aur koi bhi dikkat ho toh doctor se miliye.`,
+  Family: x => `${x.W} ghar ke liye sabse shubh samay hai, aur ${x.endMonth} ke aas paas ek khushkhabri ya milan ka yog hai. Us waqt pehal aap kijiye.`,
+  General: x => `${x.W} aapki dasha ka sabse achha hissa hai, aur ${x.endMonth} ke aas paas ek bada faisla saamne aayega. Us waqt dil aur dimaag dono se sochiye, jaldbaazi mat kijiye.`,
+};
+function payoffText(area: string, a: any, p: any, win: Win, session: Turn[]) {
+  const x = chartFacts(p, area, a, win), voice = VOICES[a?.id] || DEFAULT_VOICE, bank = BANK[area] || BANK.General;
+  const used = new Set<string>();
+  for (const m of session) if (m.role === "assistant" && Array.isArray(m.meta?.tpl)) for (const id of m.meta.tpl) used.add(String(id));
+  const tpl: string[] = [];
+  const take = (key: string, arr: TF[]) => { const [f, id] = pickT(key, arr, seedOf(`${p?.user_id}|payoff|${key}`), used); tpl.push(id); return f(x); };
+  const text = [take(`v.${a?.id || "x"}`, voice.leads), `Jo main trial ke aakhir mein bata ${x.g("rahi thi", "raha tha")}: ${PAYOFF[area] ? PAYOFF[area](x) : PAYOFF.General(x)}`,
+    (voice.vedic && mantraLine(x, used, tpl)) || take(`${area}.t`, bank.t), take(`${area}.c`, bank.c)].filter(Boolean).join(" ");
+  return { text, meta: { area, tpl, followup: true } };
 }
 
 function fixedText(fixed: Map<string, Win & { by?: string }>) {
@@ -215,15 +614,15 @@ function matchAstrologer(list: any[], interests: string[]) {
 
 // Life areas: keyword detection (user text, interests) and the house each area is read from.
 const AREA_RX: [RegExp, string][] = [
-  [/shaadi|shadi|marriage|vivah|rishta|wedding/i, "Marriage"],
-  [/\bex\b|breakup|pyaar|love|crush|girlfriend|boyfriend|partner|relationship/i, "Love"],
-  [/videsh|abroad|foreign|visa|canada|usa|\buk\b|australia/i, "Foreign settlement"],
-  [/business|dhandha|startup/i, "Business"],
-  [/job|naukri|career|promotion|interview|office|boss|switch/i, "Career"],
-  [/paisa|money|karza|loan|income|salary|invest|aamdani/i, "Money"],
-  [/study|studies|exam|padhai|college|admission/i, "Studies"],
-  [/health|sehat|bimar|tabiyat/i, "Health"],
-  [/family|ghar|parivaar|saas|parents|bachche|baby/i, "Family"],
+  [/shaadi|shadi|marriage|marry|vivah|vivaah|rishta|wedding|byah|spouse|dulhan|dulha|शादी|विवाह|रिश्ता/i, "Marriage"],
+  [/\bex\b|breakup|break up|pyaa?r|love|crush|girlfriend|boyfriend|\bgf\b|\bbf\b|partner|relationship|ishq|mohabbat|dating|प्यार|प्रेम|ब्रेकअप/i, "Love"],
+  [/videsh|abroad|foreign|visa|canada|usa|america|\buk\b|australia|germany|dubai|immigration|bahar jaa|विदेश|वीजा/i, "Foreign settlement"],
+  [/business|dhandha|dhanda|startup|vyapar|vyaapar|karobaar|karobar|dukaan|dukan|\bshop\b|व्यापार|व्यवसाय|बिज़नेस|बिजनेस|दुकान/i, "Business"],
+  [/\bjobs?\b|naukri|naukari|career|promotion|interview|office|\bboss\b|switch|appraisal|\bhike\b|resign|layoff|sarkari|govt|नौकरी|करियर|कैरियर|प्रमोशन/i, "Career"],
+  [/paisa|paise|money|karza|karz|\bloan\b|income|salary|invest|aamdani|\bdhan\b|finance|\bdebt\b|\bemi\b|bachat|savings|पैसा|पैसे|धन|कर्ज|आमदनी/i, "Money"],
+  [/study|studies|exam|padhai|padhaai|college|admission|neet|\bjee\b|upsc|\bssc\b|degree|school|result|पढ़ाई|पढाई|परीक्षा|एग्जाम/i, "Studies"],
+  [/health|sehat|bimar|tabiyat|tabiyet|doctor|stress|anxiety|neend|\bsleep\b|\bdard\b|\bpain\b|weight|सेहत|स्वास्थ्य|बीमार|तबीयत/i, "Health"],
+  [/family|\bghar\b|parivaar|parivar|saas|sasur|sasural|in.?laws|parents|\bmaa\b|\bmom\b|papa|\bdad\b|bhai|behen|bachch?e|baby|beta|beti|\bkids?\b|परिवार|घर|माता|पिता|बच्चे/i, "Family"],
 ];
 const areaOf = (t: string) => AREA_RX.find(([rx]) => rx.test(t || ""))?.[1] || "General";
 const AREA_HOUSE: Record<string, [number, string]> = {
@@ -311,24 +710,56 @@ function chartFor(p: any) {
   return computeChart(p.dob, p.tob ? String(p.tob).slice(0, 5) : null, p.place || "");
 }
 
-// One cliffhanger message per trial when <= 15 s are left (inserted on tick or send).
+// This session's messages (oldest first) with meta: the offline generator reads which templates and areas were used.
+async function sessionTurns(uid: string, sessionId: string): Promise<Turn[]> {
+  const { data } = await admin.from("astro_messages").select("role,content,meta").eq("session_id", sessionId).eq("user_id", uid).neq("role", "system").order("id").limit(60);
+  return (data || []) as Turn[];
+}
+
+// One cliffhanger message per trial when <= 15 s are left (inserted on tick or send). Area-specific and varied; it points at
+// the month the area's (fixed) window ends, so the payoff after the trial and the saved prediction tell the same story.
 async function maybeCliffhanger(uid: string, st: any) {
   if (!st || st.error || st.mode !== "trial" || st.status !== "active" || st.cliffhanger_sent || st.trial_left > 15) return st;
   const { data: claimed } = await admin.from("astro_sessions").update({ cliffhanger_sent: true })
     .eq("id", st.session_id).eq("user_id", uid).eq("cliffhanger_sent", false).select("id");
   if (!claimed?.length) return { ...st, cliffhanger_sent: true };
-  const [p, { data: lastQ }] = await Promise.all([
-    getProfile(uid),
-    admin.from("astro_messages").select("content").eq("session_id", st.session_id).eq("role", "user").order("id", { ascending: false }).limit(1),
+  const [p, turns, fixed, { data: a }] = await Promise.all([
+    getProfile(uid), sessionTurns(uid, st.session_id), fixedWindows(uid),
+    admin.from("astro_astrologers").select("id,first_name").eq("id", st.astrologer_id).maybeSingle(),
   ]);
-  const area = lastQ?.[0] ? areaOf(lastQ[0].content) : areaOf((p?.interests || []).join(" "));
-  const [, meaning] = AREA_HOUSE[area] || AREA_HOUSE.General;
-  const when = Date.now() + 60 * 864e5, lagS = p?.chart?.lagS ?? 0;
-  const juH = ((Math.floor(siderealAt("Ju", when) / 30) - lagS + 12) % 12) + 1;
-  const name = (p?.name || "").split(" ")[0] || "aap";
-  const text = `Ek minute ${name}... aapke chart mein mujhe ek aur cheez dikh rahi hai jo bahut important hai. ${MONTHS[new Date(when).getMonth()]} mein Guru (Jupiter) aapke ${ordN(juH)} house ko activate karega, aur ${meaning} ke liye yeh ek bada turning point ban sakta hai. Iska sahi samay aur kya karna chahiye, woh main abhi detail mein ${say(st.astrologer_id, "batati", "batata")} hoon...`;
-  await admin.from("astro_messages").insert({ session_id: st.session_id, user_id: uid, astrologer_id: st.astrologer_id, role: "assistant", content: text, meta: { cliffhanger: true } });
+  const lastQ = [...turns].reverse().find(m => m.role === "user");
+  let area = lastQ ? convArea(lastQ.content, turns) : "General";
+  if (area === "General") area = areaOf((p?.interests || [])[0] || "");
+  const win = fixed.get(area) || freshWindow(p?.user_id || uid, area);
+  const text = cliffhangerText(area, a || { id: st.astrologer_id }, p, win, seedOf(String(st.session_id)));
+  await admin.from("astro_messages").insert({ session_id: st.session_id, user_id: uid, astrologer_id: st.astrologer_id, role: "assistant", content: text, meta: { cliffhanger: true, area } });
   return { ...st, cliffhanger_sent: true };
+}
+
+// After the trial: the first time the user chooses to continue, the astrologer delivers what the cliffhanger promised.
+async function maybeCliffhangerPayoff(uid: string, st: any) {
+  if (!st || st.error || st.status !== "active" || st.mode === "trial") return;
+  const turns = await sessionTurns(uid, st.session_id);
+  const cliff = turns.find(m => m.meta?.cliffhanger);
+  if (!cliff || turns.some(m => m.meta?.followup)) return;
+  const [p, fixed, { data: a }] = await Promise.all([
+    getProfile(uid), fixedWindows(uid), admin.from("astro_astrologers").select("*").eq("id", st.astrologer_id).maybeSingle(),
+  ]);
+  const area = (cliff.meta?.area as string) || "General";
+  const win = fixed.get(area) || freshWindow(p?.user_id || uid, area);
+  let { text, meta } = payoffText(area, a || { id: st.astrologer_id }, p, win, turns) as { text: string; meta: any };
+  if (ai && a) {
+    try {
+      const msgs = turns.filter(m => !m.meta?.greeting).map(m => ({ role: (m.role === "user" ? "user" : "assistant") as "user" | "assistant", content: m.content }));
+      while (msgs.length && msgs[0].role !== "user") msgs.shift();
+      msgs.push({ role: "user", content: "(Maine chat continue kiya hai. Jo aap trial ke aakhir mein bata rahe the, woh ab poora bataiye.)" });
+      const merged: typeof msgs = [];
+      for (const m of msgs) { if (merged.length && merged[merged.length - 1].role === m.role) merged[merged.length - 1].content += "\n" + m.content; else merged.push({ ...m }); }
+      text = await claude(persona(a, p, "", fixed), merged, 600);
+      meta = { area, followup: true, model: MODEL };
+    } catch (e) { console.error("payoff_ai", e); }
+  }
+  await admin.from("astro_messages").insert({ session_id: st.session_id, user_id: uid, astrologer_id: st.astrologer_id, role: "assistant", content: text, meta: { ...meta, offline: !meta.model } });
 }
 
 // Specialty families: astrologers in the same family are the closest substitutes (Vedic for Vedic, tarot for tarot...).
@@ -598,6 +1029,14 @@ H["account.delete"] = async ({ req }) => {
 };
 
 // ---------- onboarding: first reading ----------
+// The first reading is shown as coming from one astrologer: its saved prediction row (source 'first_reading') must carry
+// the same astrologer. Chat-sourced rows keep the astrologer who said them.
+async function syncFirstReadingAstro(uid: string, area: string | undefined, astroId: string | undefined) {
+  if (!area || !astroId) return;
+  const { error } = await admin.from("astro_predictions").update({ astrologer_id: astroId }).eq("user_id", uid).eq("source", "first_reading")
+    .eq("area", area).or(`astrologer_id.is.null,astrologer_id.neq.${astroId}`);
+  if (error) console.error("sync_first_reading", error);
+}
 H["reading.first"] = async ({ req }) => {
   const uid = await requireUser(req);
   const [p, { data: w }] = await Promise.all([getProfile(uid), admin.from("astro_wallets").select("trial_used").eq("user_id", uid).single()]);
@@ -616,6 +1055,7 @@ H["reading.first"] = async ({ req }) => {
       await admin.from("astro_predictions").update({ astrologer_id: match.id }).eq("user_id", uid).eq("source", "first_reading");
       return { ...fixedFr, ...trial };
     }
+    await syncFirstReadingAstro(uid, fr.insight?.area, fr.astrologer_id);
     return { ...fr, ...trial };
   }
 
@@ -647,7 +1087,10 @@ H["reading.first"] = async ({ req }) => {
   const stored = { insight, cliffhanger, astrologer_id: match?.id || "komal" };
   const { data: claimed } = await admin.from("astro_profiles").update({ first_reading: stored }).eq("user_id", uid).is("first_reading", null).select("first_reading");
   if (!claimed?.length) { const again = await getProfile(uid); return { ...(again?.first_reading || stored), ...trial }; }
+  // Same area already predicted: no second row. If that row is an earlier first-reading row, it now belongs to the matched
+  // astrologer shown on this screen; a chat-sourced row stays with the astrologer who said it in chat.
   if (!prior) await savePredictions(uid, [{ area, window_from: from, window_to: to, text, astrologer_id: stored.astrologer_id, session_id: null, source: "first_reading" }]);
+  else await syncFirstReadingAstro(uid, area, stored.astrologer_id);
   return { ...stored, ...trial };
 };
 
@@ -688,7 +1131,7 @@ H["chat.send"] = async ({ req, body }) => {
   if (st.error) fail(404, st.error);
   if (st.status !== "active") return { state: st, blocked: true };
   await admin.from("astro_messages").insert({ session_id: st.session_id, user_id: uid, astrologer_id: st.astrologer_id, role: "user", content: text });
-  const [{ profile, a, hist, preds }, fixed] = await Promise.all([threadContext(uid, st.astrologer_id), fixedWindows(uid)]);
+  const [{ profile, a, hist, preds }, fixed, turns] = await Promise.all([threadContext(uid, st.astrologer_id), fixedWindows(uid), sessionTurns(uid, st.session_id)]);
   // Merge consecutive same-role turns (API requires alternation and a user turn first).
   const msgs: { role: "user" | "assistant"; content: string }[] = [];
   for (const m of hist as any[]) {
@@ -697,14 +1140,16 @@ H["chat.send"] = async ({ req, body }) => {
     if (msgs.length && msgs[msgs.length - 1].role === role) msgs[msgs.length - 1].content += "\n" + m.content;
     else msgs.push({ role, content: m.content });
   }
-  let reply: string, live = true, why = "";
+  let reply: string, live = true, why = "", meta: Record<string, unknown> = { model: MODEL, area: convArea(text, turns) };
   try { reply = await claude(persona(a, profile, preds, fixed), msgs, 800); }
   catch (e: any) {
     live = false; why = e?.message || String(e);
     if (ai) console.error("ai_error", why);
-    reply = offlineReply(text, a, profile, fixed);
+    const off = offlineReply(text, a, profile, fixed, turns);
+    reply = off.text;
+    meta = { offline: true, reason: why.slice(0, 120), area: off.meta.area, tpl: off.meta.tpl };
   }
-  await admin.from("astro_messages").insert({ session_id: st.session_id, user_id: uid, astrologer_id: st.astrologer_id, role: "assistant", content: reply, meta: live ? { model: MODEL } : { offline: true, reason: why.slice(0, 120) } });
+  await admin.from("astro_messages").insert({ session_id: st.session_id, user_id: uid, astrologer_id: st.astrologer_id, role: "assistant", content: reply, meta });
   const st2 = await maybeCliffhanger(uid, await rpc("astro_tick", { p_session: st.session_id, p_user: uid, p_end: false }));
   return { state: st2, reply, live };
 };
@@ -719,6 +1164,7 @@ H["chat.continue"] = async ({ req, body }) => {
   const uid = await requireUser(req);
   const st = await rpc("astro_continue", { p_session: body.session_id, p_user: uid });
   if (st.error) fail(st.error === "need_recharge" ? 402 : 400, st.error, st);
+  await maybeCliffhangerPayoff(uid, st).catch(e => console.error("payoff", e));
   return { state: st };
 };
 
@@ -743,12 +1189,17 @@ async function extractPredictions(uid: string, sessionId: string, astroId: strin
       if (found.length) return found;
     } catch (e) { console.error("pred_ai", e); }
   }
-  let lastUser = "";
+  // Area of each reply: the one the reply was written for (meta.area), else the conversation's area at that point
+  // (so a follow-up like "kab tak?" stays on Career instead of becoming General), else keywords in the reply itself.
+  const seenTurns: Turn[] = [];
   for (const m of (msgs || []) as any[]) {
-    if (m.role === "user") { lastUser = m.content; continue; }
-    if (m.meta?.greeting || m.meta?.cliffhanger) continue;
+    if (m.role === "user") { seenTurns.push(m); continue; }
+    if (m.meta?.greeting || m.meta?.cliffhanger) { seenTurns.push(m); continue; }
+    const lastUser = [...seenTurns].reverse().find(x => x.role === "user")?.content || "";
+    const ctxArea = lastUser ? convArea(lastUser, seenTurns) : "General";
+    seenTurns.push(m);
     for (const w of parseWindows(m.content)) {
-      const area = areaOf(lastUser) !== "General" ? areaOf(lastUser) : areaOf(m.content);
+      const area = AREA_HOUSE[m.meta?.area] && m.meta.area !== "General" ? m.meta.area : ctxArea !== "General" ? ctxArea : areaOf(m.content);
       add({ area, window_from: w.from, window_to: w.to, text: sentenceWith(m.content, w.match).slice(0, 400), astrologer_id: astroId, session_id: sessionId, source: "chat" });
     }
   }
@@ -1227,3 +1678,6 @@ Deno.serve(async (req) => {
     return json({ error: "server_error" }, 500);
   }
 });
+
+// Exported for local unit tests only.
+export { offlineReply, cliffhangerText, payoffText, convArea, areaOf, winText, freshWindow };

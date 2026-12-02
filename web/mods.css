@@ -8,6 +8,9 @@
 .ob-tag{color:#E9DDFF;font-size:15px;margin:0}
 .ob-stars{position:absolute;inset:0;pointer-events:none;background-image:radial-gradient(1.5px 1.5px at 20% 20%,#fff8,transparent),radial-gradient(1px 1px at 70% 15%,#fff8,transparent),radial-gradient(1.5px 1.5px at 85% 60%,#F5B53F99,transparent),radial-gradient(1px 1px at 30% 75%,#fff6,transparent),radial-gradient(1px 1px at 55% 88%,#fff6,transparent)}
 @keyframes obPop{from{transform:scale(.8);opacity:0}}
+.ob-shim{width:96px;height:3px;border-radius:2px;margin-top:6px;background:linear-gradient(90deg,transparent 0%,rgba(245,181,63,.9) 50%,transparent 100%) rgba(255,255,255,.08);background-size:200% 100%;background-repeat:no-repeat;animation:obShim 1.6s linear infinite}
+@keyframes obShim{from{background-position:150% 0}to{background-position:-50% 0}}
+.ob-splash.ob-cont .ob-logo{animation:none}
 .ob-gate{position:absolute;inset:0;z-index:55;display:flex;align-items:center;justify-content:center;padding:24px 20px;background:linear-gradient(180deg,var(--bg0),var(--bg2))}
 .ob-gate-in{display:flex;flex-direction:column;align-items:center;text-align:center;gap:14px;max-width:360px;width:100%}
 .ob-gate-ic{width:84px;height:84px;border-radius:50%;border:2px solid var(--gold);display:flex;align-items:center;justify-content:center;font-size:38px;color:var(--gold);background:#1A0930}
@@ -261,3 +264,40 @@
 .tc .zm-svg{border-radius:10px;filter:drop-shadow(0 4px 10px rgba(0,0,0,.35))}
 .tc.on .zm-svg{filter:drop-shadow(0 0 8px rgba(245,181,63,.6))}
 .zm-back:has(.zm-svg),.zm-face:has(.zm-svg){padding:0;background:none;border:0;overflow:hidden}
+
+/* ---- polish ---- */
+/* Chat header in the purple theme, like every other .top header */
+.chat-top{background:linear-gradient(90deg,#6E22B0,#3A0F68)}
+.chat-top .st{color:#E9DDFF}
+/* Chat quick questions: size to content, scroll sideways, fade at the end; never cut mid-word */
+.qs{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent);padding-right:28px;scroll-padding-right:28px}
+.qs .chip{flex:0 0 auto;max-width:none;white-space:nowrap;overflow:visible;text-overflow:clip}
+/* Long-press report hint (shown once) */
+.dhint{align-self:flex-start;max-width:85%;font-size:11.5px;color:#E9DDFF;background:rgba(20,8,36,.75);border:1px dashed var(--line);border-radius:10px;padding:4px 10px;margin-top:-4px}
+/* Trial-over sheet: cliffhanger teaser */
+.dteaser{border-radius:14px;padding:12px 14px;background:linear-gradient(135deg,#4A2A0C,#3B2A58);border:1.5px solid var(--gold);box-shadow:0 0 18px rgba(245,181,63,.2)}
+.dtk2{font-size:11px;font-weight:800;letter-spacing:.4px;color:var(--gold);text-transform:uppercase;margin-bottom:6px}
+.dtq{font-style:italic;line-height:1.45;color:var(--ink);-webkit-mask-image:linear-gradient(180deg,#000 55%,rgba(0,0,0,.35));mask-image:linear-gradient(180deg,#000 55%,rgba(0,0,0,.35))}
+.dtblur{filter:blur(4px);-webkit-user-select:none;user-select:none}
+/* Horoscope CTA stays on one line */
+.btn.dask{white-space:nowrap;font-size:17px}
+/* Kundli: free headline + Zo Pass value */
+.zm-dnow{border-color:var(--gold);gap:4px}
+.zm-lock{min-height:220px}
+.zm-save{border:2px solid var(--gold);gap:2px;background:linear-gradient(135deg,#3A1468,var(--card))}
+.zm-save .kv small{font-size:11px}
+.zm-save .kv>span:last-child{text-align:right;white-space:nowrap;font-weight:700}
+.zm-savetot s{color:var(--mut);text-decoration-thickness:2px}
+.zm-savepay span{font-size:18px;color:var(--gold);font-weight:800}
+.zm-saveline{margin-top:6px;padding:8px 10px;border-radius:10px;background:#123A2A;color:var(--ok);font-weight:700;font-size:13px;text-align:center}
+.zm-passcta{padding:10px 16px calc(10px + var(--safe-b));background:#1A0A2E;border-top:1px solid var(--line2);flex-shrink:0;display:flex;flex-direction:column;gap:4px}
+/* Profile: Zo Pass tile */
+.za-pass b{font-size:17px}
+.za-pass.on{border-color:var(--ok)}
+
+/* ---- startup ---- */
+.st-boot{z-index:54}
+.st-logo{width:72px;height:72px;border-radius:18px;box-shadow:0 8px 30px rgba(193,59,255,.4);margin-bottom:4px}
+@media (prefers-reduced-motion:reduce){.ob-shim{animation:none}.ob-logo{animation:none}}
+.zm-lockcta .btn{max-width:none;width:auto;padding:0 22px;white-space:nowrap}
+.za-pass.on b{font-size:15px;line-height:1.25}

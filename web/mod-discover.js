@@ -29,7 +29,6 @@ const IC = {
   bell: svg('<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>'),
   heart: svg('<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>'),
   share: svg('<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 10.8l7.6-3.6M8.2 13.2l7.6 3.6"/>'),
-  more: svg('<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>'),
 };
 // The live chat, only while the session is truly running (active / awaiting consent / locked, not ended).
 const liveChat = () => (Z.isLive ? Z.isLive(S.live) : !!S.live && S.live.status !== 'ended') && S.astroMap[S.live.astrologer_id] ? S.live : null;
@@ -43,6 +42,7 @@ const dateish = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v);
 
 // Last-visit tracking for the Chats unread badge (local only).
 const SEEN_KEY = 'zoastro-seen';
+const HINT_KEY = 'zoastro-report-hint';
 const markSeen = id => { const m = lsGet(SEEN_KEY, {}); m[id] = new Date().toISOString(); lsSet(SEEN_KEY, m); };
 
 // Quick questions keyed by life area (S10 chips).
@@ -52,18 +52,18 @@ const QUICK = {
   'Family': 'Ghar mein shanti kab aayegi?', 'Health': 'Meri kundli mein koi dosh hai?', 'Studies': 'Exam mein success milegi?', 'Foreign settlement': 'Videsh jaane ka yog hai?',
 };
 const QUICK_DEFAULT = ['Love', 'Career', 'Money', 'Marriage timing', 'Family'];
+// One recommendation everywhere (first reading, Home hero, empty Chats, horoscope CTA): app.js's suggestedAstro
+// prefers the server's me.suggested_astrologer_id, then the best specialist per chosen life area.
+function recommendedAstro() { return Z.suggestedAstro(); }
 function astroForArea(area) {
-  const ok = S.astros.filter(a => (a.areas || []).includes(area));
-  return ok.find(a => !isBusy(a)) || ok[0] || Z.suggestedAstro();
+  const rec = recommendedAstro();
+  if (rec && !isBusy(rec) && (rec.areas || []).includes(area)) return rec; // same face as the hero when they cover the topic
+  const ok = S.astros.filter(a => (a.areas || []).includes(area)).sort((x, y) => x.areas.indexOf(area) - y.areas.indexOf(area));
+  return ok.find(a => !isBusy(a)) || ok[0] || rec;
 }
 function quickQuestions(n = 4) {
   const areas = uniq([...(S.profile?.interests || []).filter(i => QUICK[i]), ...QUICK_DEFAULT]).slice(0, n);
   return areas.map(area => ({ area, q: QUICK[area], astro: astroForArea(area) }));
-}
-function recommendedAstro() {
-  const it = S.profile?.interests || [];
-  const ok = S.astros.filter(a => !isBusy(a));
-  return ok.find(a => (a.areas || []).some(x => it.includes(x))) || ok[0] || Z.suggestedAstro();
 }
 async function chattedSet() {
   if (S.chatted) return S.chatted;
@@ -105,8 +105,8 @@ async function startSheet(id, opts = {}) {
   }[mode];
   const sh = openSheet(`<div class="row">${av(a, 'sm')}<div class="grow"><p class="h2">${esc(a.name)}</p><p class="small">${esc(a.spec)} · <span class="ai-tag">AI astrologer</span></p></div></div>
     <div class="card dkv"><div class="kv"><span>Price</span><span>${price}</span></div>
-      <div class="kv"><span>Wallet balance</span><span data-bal>${rupee(bal)}</span></div>
-      <div class="kv"><span>That buys</span><span>${minsFor(bal, rate)} min of chat</span></div></div>
+      ${mode === 'trial' ? '' : `<div class="kv"><span>Wallet balance</span><span data-bal>${rupee(bal)}</span></div>
+      <div class="kv"><span>That buys</span><span>${minsFor(bal, rate)} min of chat</span></div>`}</div>
     <p class="sec">Kya poochna hai?</p>
     <div class="col dq" id="dq">${qs.map((q, i) => `<button type="button" class="dqopt${q === picked ? ' on' : ''}" data-i="${i}">${esc(q)}</button>`).join('')}<button type="button" class="dqopt own" data-own>Type my own</button></div>
     <textarea id="ownq" class="inp dta" rows="2" maxlength="${MAXLEN}" placeholder="Apna sawaal likhein (optional)" hidden></textarea>
@@ -295,6 +295,17 @@ R.astrologers = async (arg) => {
 };
 
 // ---------- S12 astrologer profile ----------
+// Areas + short tags without near-duplicates: "Marriage" is dropped when "Marriage timing" is listed.
+const reEsc = x => x.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&');
+function topicsOf(a) {
+  const all = uniq([...(a.areas || []), ...String(a.short || '').split(',').map(x => x.trim()).filter(Boolean)]);
+  const seen = new Set();
+  return all.filter(t => {
+    const k = t.toLowerCase(); if (seen.has(k)) return false; seen.add(k);
+    const re = new RegExp('(^|\\W)' + reEsc(k) + '(\\W|$)', 'i');
+    return !all.some(o => o.toLowerCase() !== k && re.test(o));
+  });
+}
 R.astro = async (id) => {
   const a = S.astroMap[id]; if (!a) return go('#/astrologers');
   const favBtn = () => `<button class="ibtn dfav${isFav(id) ? ' on' : ''}" id="dfav" aria-pressed="${isFav(id)}" aria-label="${isFav(id) ? 'Remove from favourites' : 'Add to favourites'}">${IC.heart}</button>`;
@@ -303,7 +314,7 @@ R.astro = async (id) => {
       <div class="wrap" style="justify-content:center"><span class="tag m">AI astrologer</span><span class="tag">★ ${esc(a.rating)}</span>${a.experience ? `<span class="tag g">${esc(a.experience)} experience</span>` : ''}${isBusy(a) ? '<span class="tag r">Busy now</span>' : '<span class="tag g">Online</span>'}</div></div>
     <div class="card"><p class="mut" style="font-style:italic">"${esc(a.quote)}"</p></div>
     <div class="card"><div class="kv"><span>Languages</span><span>${esc(a.langs)}</span></div><div class="kv"><span>Experience</span><span>${esc(a.experience || '—')}</span></div><div class="kv"><span>Chats</span><span>${Number(a.reviews || 0).toLocaleString('en-IN')}</span></div><div class="kv"><span>Price</span><span>${rupee(rateOf(a))}/min</span></div></div>
-    ${(a.areas || []).length || a.short ? `<p class="sec">Topics</p><div class="wrap">${uniq([...(a.areas || []), ...String(a.short || '').split(',').map(s => s.trim()).filter(Boolean)]).map(t => `<span class="dtopic">${esc(t)}</span>`).join('')}</div>` : ''}
+    ${(a.areas || []).length || a.short ? `<p class="sec">Topics</p><div class="wrap">${topicsOf(a).map(t => `<span class="dtopic">${esc(t)}</span>`).join('')}</div>` : ''}
     ${(a.asks || []).length ? `<p class="sec">People often ask</p><div class="wrap">${a.asks.map((q, i) => `<button class="chip" data-q="${i}">${esc(q)}</button>`).join('')}</div>` : ''}
     <p class="small" style="text-align:center">This is an AI astrologer trained on Vedic astrology, not a human. For guidance only, not medical, legal or financial advice.</p></div>
   <div class="dcta" id="dcta"></div>`);
@@ -356,7 +367,7 @@ R.horoscope = async (arg) => {
         <div class="tiles" style="grid-template-columns:repeat(3,1fr)"><div class="tile"><span class="small">Lucky colour</span>${esc(h.lucky_color)}</div><div class="tile"><span class="small">Lucky number</span>${esc(h.lucky_number)}</div><div class="tile"><span class="small">Lucky time</span>${esc(h.lucky_time)}</div></div>
         <div class="card scores">${['love', 'career', 'money', 'health'].map(k => `<div><p class="small" style="text-transform:capitalize">${k}</p><div class="bar"><i style="width:${Math.max(1, Math.min(5, Number(sc[k]) || 3)) * 20}%"></i></div></div>`).join('')}</div>
         <button class="btn2" id="dshare2">${IC.share.replace('<svg', '<svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:8px"')}Share</button>
-        <button class="btn" id="dask">Ask an astrologer about this</button>`;
+        <button class="btn dask" id="dask">Ask an astrologer</button>`;
       $('#dshare2', v).onclick = share;
       $('#dask', v).onclick = () => {
         const first = String(h.text || '').split('. ')[0].replace(/\.$/, '');
@@ -418,6 +429,7 @@ R.chat = async (arg) => {
   if (pending && pending.id === id) { preset = pending.q || ''; pending = null; }
   else if (qs && qs.startsWith('q=')) { try { preset = decodeURIComponent(qs.slice(2)); } catch { preset = qs.slice(2); } }
   let st = liveChat() && S.live.astrologer_id === id ? S.live : null;
+  let cliffText = '';
   let stAt = Date.now(), sending = false, lastId = 0, endSummary = null, summaryShown = false, ending = false, endTried = false, lockAuto = null;
   markSeen(id);
   const v = setView(`<header class="chat-top">${'<button class="ibtn" data-back aria-label="Back">' + ICON.back + '</button>'}${av(a, 'sm', !!st)}<div class="grow"><p class="nm">${esc(a.name)}</p><p class="st" id="cst">${st ? 'AI astrologer · online' : 'AI astrologer · chat history'}</p></div><button class="btn3 dend" id="endB" ${st ? '' : 'hidden'}>End</button></header>
@@ -439,11 +451,9 @@ R.chat = async (arg) => {
       el.appendChild(document.createTextNode(m.content));
       const t = document.createElement('span'); t.className = 'meta'; t.textContent = fmtT(m.created_at || Date.now());
       if (m.meta?.offline) el.dataset.offline = '1'; // kept for debugging only, never shown
-      if (m.role === 'assistant' && m.id) {
-        el.dataset.mid = m.id;
-        const more = document.createElement('button'); more.className = 'dmore'; more.type = 'button'; more.setAttribute('aria-label', 'Report this message'); more.innerHTML = IC.more; more.dataset.rep = m.id;
-        t.prepend(more);
-      }
+      if (cliff) cliffText = String(m.content || '');
+      // Report stays available by long-press (no always-visible "···", which read as a stuck typing indicator).
+      if (m.role === 'assistant' && m.id) { el.dataset.mid = m.id; el.setAttribute('aria-description', 'Long-press to report this message'); }
       el.appendChild(t);
     }
     box.appendChild(el);
@@ -452,11 +462,10 @@ R.chat = async (arg) => {
     try { const { data } = await sb.from('astro_messages').select('*').eq('astrologer_id', id).gt('id', lastId).order('id').limit(200); (data || []).forEach(addMsg); } catch {}
     scroll(); markSeen(id);
   };
-  // Report: ⋯ button or long-press on an astrologer bubble.
-  box.addEventListener('click', e => { const b = e.target.closest('[data-rep]'); if (b) reportSheet(Number(b.dataset.rep)); });
+  // Report: long-press on an astrologer bubble (a one-time hint explains it).
   let lp = null, lpXY = null;
   const lpCancel = () => { clearTimeout(lp); lp = null; };
-  box.addEventListener('pointerdown', e => { const b = e.target.closest('.bub.a[data-mid]'); if (!b || e.target.closest('[data-rep]')) return; lpXY = [e.clientX, e.clientY]; lpCancel(); lp = setTimeout(() => { lp = null; if (navigator.vibrate) try { navigator.vibrate(15); } catch {} reportSheet(Number(b.dataset.mid)); }, 550); });
+  box.addEventListener('pointerdown', e => { const b = e.target.closest('.bub.a[data-mid]'); if (!b) return; lpXY = [e.clientX, e.clientY]; lpCancel(); lp = setTimeout(() => { lp = null; if (navigator.vibrate) try { navigator.vibrate(15); } catch {} reportSheet(Number(b.dataset.mid)); }, 550); });
   box.addEventListener('pointermove', e => { if (lp && lpXY && Math.hypot(e.clientX - lpXY[0], e.clientY - lpXY[1]) > 10) lpCancel(); });
   ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => box.addEventListener(t, lpCancel));
   box.addEventListener('contextmenu', e => { if (e.target.closest('.bub.a[data-mid]')) e.preventDefault(); });
@@ -531,12 +540,20 @@ R.chat = async (arg) => {
       if (r.blocked) toast('Chat is paused');
       const last = [...box.querySelectorAll('.bub.u')].pop(); if (last && !last.dataset.mid) last.remove(); // server copy replaces optimistic bubble
       await setState(r.state); await loadMsgs();
+      reportHint();
     } catch (e) {
       ty.remove();
       const er = document.createElement('div'); er.className = 'sysm'; er.innerHTML = `Message not delivered: ${esc(errText(e))} <button class="link" style="padding:0 4px">Retry</button>`;
       er.querySelector('button').onclick = () => { er.remove(); const u = [...box.querySelectorAll('.bub.u')].pop(); if (u) u.remove(); tx.value = text; send(); };
       box.appendChild(er); scroll();
     } finally { clearTimeout(slow); sending = false; const c = $('#cst'); if (c) c.textContent = st && st.status !== 'ended' ? 'AI astrologer · online' : 'AI astrologer · chat ended'; renderBill(); }
+  }
+  function reportHint() {
+    if (lsGet(HINT_KEY, 0)) return;
+    const b = [...box.querySelectorAll('.bub.a[data-mid]')].pop(); if (!b) return;
+    lsSet(HINT_KEY, 1);
+    const h = document.createElement('div'); h.className = 'dhint'; h.textContent = 'Tip: kuch galat laga? Message ko dabaa kar rakhein aur Report karein.';
+    b.after(h); scroll(); setTimeout(() => h.remove(), 9000);
   }
   const updCount = () => { const n = tx.value.length; cnt.hidden = n < MAXLEN - 100; cnt.textContent = `${n}/${MAXLEN}`; cnt.classList.toggle('max', n >= MAXLEN); };
   $('#sendB').onclick = send;
@@ -572,18 +589,46 @@ R.chat = async (arg) => {
   $('#bill').onclick = e => { if (e.target.closest('[data-lock]') && st && !ending && !summaryShown && (st.status === 'awaiting_consent' || st.status === 'locked')) lockSheet(); };
   $('#dlowAdd').onclick = () => Z.rechargeSheet({ need: Number(st.rate) || rateOf(a), rate: Number(st.rate) || rateOf(a), reason: 'Add money so your chat is not paused.', after: () => { refreshWallet().catch(() => {}); tick(); } });
 
+  // Teaser of the cliffhanger the trial-over sheet would otherwise cover: first sentence clear, the rest blurred.
+  function cliffTeaser() {
+    const t = cliffText.replace(/\s+/g, ' ').trim(); if (!t) return '';
+    const m = t.match(/^.{20,}?(?:\.\.\.|…|[.!?])(?=\s|$)/);
+    let head = m ? m[0] : t.slice(0, 90);
+    if (head.length > 110) head = head.slice(0, 110).replace(/\s+\S*$/, '') + '…';
+    const tail = t.slice(head.replace(/…$/, '').length).trim().split(' ').slice(0, 9).join(' ');
+    return `<div class="dteaser"><p class="dtk2">✦ ${esc(a.first_name)} was about to tell you…</p>
+      <p class="dtq">"${esc(head)}${tail ? ` <span class="dtblur" aria-hidden="true">${esc(tail)}…</span>` : ''}"</p></div>`;
+  }
+  // After a top-up from this sheet: continue the chat straight away (no second Continue tap).
+  async function autoContinue(paid) {
+    const what = paid?.purpose === 'pass' ? 'Zo Pass active' : `${rupee(paid?.amount || 0)} added${Number(paid?.bonus) > 0 ? ` (+${rupee(paid.bonus)} bonus)` : ''}`;
+    if (!st || st.status === 'ended' || summaryShown) return toast(what);
+    try {
+      const r = await api('chat.continue', { session_id: st.session_id });
+      await setState(r.state);
+      toast(`${what} · chat continued`);
+      tx.focus();
+    } catch (e) {
+      if (e.code === 'need_recharge') { toast(`${what}, but the balance is still below ${rupee(Number(st.rate) || rateOf(a))}/min`); lockAuto = null; lockSheet(); }
+      else if (!(await stillLive())) { endTried = true; await setState({ ...st, status: 'ended' }); }
+      else { toast(`${what}. ${errText(e)}`); lockSheet(); }
+    }
+  }
+  const topUp = (rate) => Z.rechargeSheet({ need: rate, rate, after: lockSheet, onPaid: autoContinue,
+    reason: st.status === 'awaiting_consent' ? `Add money and your chat with ${a.first_name} continues right away.` : 'Add money and your chat resumes right away.' });
   function lockSheet() {
+    if (!st || st.status === 'ended' || summaryShown) return;
     const w = S.wallet || {}, trialOver = st.status === 'awaiting_consent', pass = passMins() > 0, rate = Number(st.rate) || rateOf(a), can = pass || Number(w.balance) >= rate;
     const passPrice = Number(S.meta.pricing?.pass) || 199;
-    const sh = openSheet(`<p class="h2">${trialOver ? 'Your free trial is over' : 'Chat paused: balance is low'}</p>
+    const sh = openSheet(`${trialOver ? cliffTeaser() : ''}<p class="h2">${trialOver ? 'Your free trial is over' : 'Chat paused: balance is low'}</p>
       <p class="mut">${trialOver ? `Want to keep talking to ${esc(a.first_name)}? It's ${rupee(rate)}/min, billed one minute at a time. You can end anytime.` : `You need ${rupee(rate)} for the next minute. Nothing was charged for this minute.`}</p>
       <div class="card"><div class="kv"><span>Wallet balance</span><span data-bal>${rupee(w.balance)}</span></div>${pass ? `<div class="kv"><span>Zo Pass minutes</span><span>${passMins()}</span></div>` : ''}</div>
-      ${can ? `<button class="btn" id="cont">${pass ? 'Continue with Zo Pass' : `Continue · ${rupee(rate)}/min`}</button>` : `<button class="btn" id="rch">Add money</button>`}
+      ${can ? `<button class="btn" id="cont">${pass ? 'Continue with Zo Pass' : `Continue · ${rupee(rate)}/min`}</button>` : `<button class="btn" id="rch">Add money &amp; continue</button>`}
       ${!passOn() ? `<button class="btn2" id="pass">Get Zo Pass · ${rupee(passPrice)} / 30 days</button>` : ''}
       <button class="link" id="end" style="align-self:center">End chat</button>`);
-    const cont = $('#cont', sh); if (cont) cont.onclick = async () => { cont.disabled = true; try { const r = await api('chat.continue', { session_id: st.session_id }); closeSheet(); await setState(r.state); } catch (e) { cont.disabled = false; if (e.code === 'need_recharge') { closeSheet(); Z.rechargeSheet({ need: rate, rate, after: lockSheet }); } else toast(errText(e)); } };
-    const rch = $('#rch', sh); if (rch) rch.onclick = () => { closeSheet(); Z.rechargeSheet({ need: rate, rate, after: lockSheet }); };
-    const ps = $('#pass', sh); if (ps) ps.onclick = () => { closeSheet(); Z.payFlow('pass', passPrice, lockSheet); };
+    const cont = $('#cont', sh); if (cont) cont.onclick = async () => { cont.disabled = true; try { const r = await api('chat.continue', { session_id: st.session_id }); closeSheet(); await setState(r.state); } catch (e) { cont.disabled = false; if (e.code === 'need_recharge') { closeSheet(); topUp(rate); } else toast(errText(e)); } };
+    const rch = $('#rch', sh); if (rch) rch.onclick = () => { closeSheet(); topUp(rate); };
+    const ps = $('#pass', sh); if (ps) ps.onclick = () => { closeSheet(); Z.payFlow('pass', passPrice, lockSheet, { onPaid: autoContinue }); };
     $('#end', sh).onclick = () => { closeSheet(); endChat(); };
   }
 
@@ -602,7 +647,7 @@ R.chat = async (arg) => {
     const nf = sm.next_followup;
     const nfText = !nf ? '' : typeof nf === 'object' ? [nf.text || nf.note || '', nf.date || nf.at ? fmtD(nf.date || nf.at) : ''].filter(Boolean).join(' · ') : dateish(nf) ? fmtD(nf) : String(nf);
     const fmtDur = x => x == null ? '—' : x < 60 ? `${Math.round(x)} sec` : `${Math.floor(x / 60)} min ${Math.round(x % 60)} sec`;
-    const TAGS = ['Accurate', 'Caring', 'Too generic', 'Contradicted', 'Wrong answer'];
+    const PRAISE = ['Accurate', 'Caring', 'Clear guidance'], PROBLEM = ['Too generic', 'Contradicted', 'Wrong answer'];
     let rating = 0; const tags = new Set();
     const sh = openSheet(`<div class="col" style="align-items:center;text-align:center">${av(a, 'lg', false)}<p class="h2">Chat with ${esc(a.first_name)} ended</p>${s.end_reason === 'idle' ? '<p class="small">Ended after 2 minutes of no activity.</p>' : ''}</div>
       <div class="card"><div class="kv"><span>Duration</span><span>${esc(fmtDur(dur))}</span></div>
@@ -613,7 +658,7 @@ R.chat = async (arg) => {
       ${nfText ? `<div class="card row"><span class="tag m">NEXT</span><p class="small grow">Follow up: ${esc(nfText)}</p></div>` : ''}
       <p class="sec" style="justify-content:center">How was ${esc(a.first_name)}?</p>
       <div class="stars">${[1, 2, 3, 4, 5].map(i => `<button data-r="${i}" aria-label="${i} star${i > 1 ? 's' : ''}">★</button>`).join('')}</div>
-      <div class="wrap" id="dtags" style="justify-content:center" hidden>${TAGS.map(t => `<button type="button" class="chip" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+      <div class="wrap" id="dtags" style="justify-content:center" hidden></div>
       <textarea id="dfb" class="inp dta" rows="3" maxlength="500" placeholder="What went wrong? Your feedback helps us improve." hidden></textarea>
       <button class="btn" id="drate" disabled>Submit rating</button>
       <a class="btn2" href="#/astrologers" data-go="#/astrologers">Talk to someone else</a>
@@ -622,7 +667,10 @@ R.chat = async (arg) => {
     sh.querySelectorAll('[data-go]').forEach(x => x.onclick = e => { e.preventDefault(); finish(x.dataset.go); });
     sh.querySelectorAll('[data-r]').forEach(b => b.onclick = () => {
       rating = +b.dataset.r; sh.querySelectorAll('[data-r]').forEach(x => x.classList.toggle('on', +x.dataset.r <= rating));
-      $('#dtags', sh).hidden = false; $('#dfb', sh).hidden = rating > 3; $('#drate', sh).disabled = false;
+      const set = rating >= 4 ? PRAISE : PROBLEM, box2 = $('#dtags', sh);
+      [...tags].forEach(t => { if (!set.includes(t)) tags.delete(t); }); // a 5-star rating never carries "Wrong answer"
+      box2.innerHTML = set.map(t => `<button type="button" class="chip${tags.has(t) ? ' on' : ''}" data-t="${esc(t)}">${esc(t)}</button>`).join('');
+      box2.hidden = false; $('#dfb', sh).hidden = rating > 3; $('#drate', sh).disabled = false;
     });
     $('#dtags', sh).onclick = e => { const b = e.target.closest('[data-t]'); if (!b) return; const t = b.dataset.t; tags.has(t) ? tags.delete(t) : tags.add(t); b.classList.toggle('on', tags.has(t)); };
     $('#drate', sh).onclick = async () => {

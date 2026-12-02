@@ -145,24 +145,32 @@ function showGate(kind, conf, ver) {
 }
 
 // ---------- S01 splash (overlay over the router's first render) ----------
+// index.html already paints an identical boot splash inside #view, so this overlay lands on the same pixels
+// (no logo pop replay, shimmer phase synced). When app.js painted Home from the boot cache (S.fromCache), skip it.
+const SHIM_MS = 1600;
+const syncShim = root => root.querySelectorAll('.ob-shim').forEach(x => { x.style.animationDelay = -(performance.now() % SHIM_MS) + 'ms'; });
 function splash() {
   const app = $('#app'); if (!app) return;
-  const el = document.createElement('div'); el.id = 'zoSplash'; el.className = 'ob-splash';
-  el.innerHTML = `<img class="ob-logo" src="img/icon-192.png" alt=""><div class="ob-ttl">ASTRO</div><p class="ob-tag">${esc(TAG[getLang()] || TAG.hinglish)}</p><div class="ob-stars" aria-hidden="true"></div>`;
-  app.appendChild(el);
   const t0 = Date.now();
   let ver = APP_VERSION;
   const cfgP = (async () => { ver = await appVersion(); return fetchConfig(); })().catch(() => null);
+  // A late config answer can still raise the gate.
+  cfgP.then(c => { if (c && !CONF) { CONF = c; const g = gateState(c, ver); if (g) showGate(g, c, ver); } });
+  if (Z.S.fromCache) return; // cached Home paints right away; the gate check above still runs
+  const boot = document.querySelector('#view .st-boot');
+  if (boot) syncShim(boot);
+  const el = document.createElement('div'); el.id = 'zoSplash'; el.className = 'ob-splash' + (boot ? ' ob-cont' : '');
+  el.innerHTML = `<img class="ob-logo" src="img/icon-192.png" alt=""><div class="ob-ttl">ASTRO</div><p class="ob-tag">${esc(TAG[getLang()] || TAG.hinglish)}</p><div class="ob-shim" aria-hidden="true"></div><div class="ob-stars" aria-hidden="true"></div>`;
+  app.appendChild(el); syncShim(el);
   const hide = () => { el.classList.add('out'); setTimeout(() => el.remove(), 260); };
   // Max 1.5 s on screen, min 0.6 s so the brand registers.
   withTimeout(cfgP, 1500).catch(() => null).then(async c => {
     if (c) CONF = c;
-    const left = 600 - (Date.now() - t0); if (left > 0) await sleep(left);
+    // The boot splash has been on screen since first paint, so count the minimum from page start in that case.
+    const left = 600 - (boot ? performance.now() : Date.now() - t0); if (left > 0) await sleep(left);
     const g = gateState(CONF, ver); if (g) showGate(g, CONF, ver);
     hide();
   });
-  // A late config answer can still raise the gate.
-  cfgP.then(c => { if (c && !CONF) { CONF = c; const g = gateState(c, ver); if (g) showGate(g, c, ver); } });
 }
 splash();
 

@@ -2,6 +2,17 @@
 (() => {
 'use strict';
 const CFG = window.ZO_CONFIG;
+// supabase-js is vendored (web/vendor). If it or the config still failed to load, show the offline screen
+// instead of throwing here and leaving the splash up forever. Mod scripts see no window.ZO and stay inert.
+if (!CFG || !window.supabase || typeof window.supabase.createClient !== 'function') {
+  const boot = () => {
+    const v = document.getElementById('view'); if (!v) return;
+    v.innerHTML = '<div class="boot"><img class="st-logo" src="img/icon-192.png" alt=""><p class="h2">Couldn\'t connect</p><p class="mut">Astro could not start. Check your internet and retry.</p><button class="btn3" id="retry">Retry</button></div>';
+    document.getElementById('retry').onclick = () => location.reload();
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true }); else boot();
+  return;
+}
 const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'zoastro-auth' } });
 const FN = CFG.supabaseUrl + '/functions/v1/astro-api';
 // Internal call sites go through the shared kit so feature modules can replace payFlow / rechargeSheet.
@@ -56,13 +67,55 @@ async function api(action, payload = {}) {
   } catch { const e = new Error('network'); e.code = 'network'; throw e; }
   let j = {}; try { j = await r.json(); } catch {}
   if (!r.ok && j.error === 'profile_required') { closeSheet(); needBirth('chat'); }
-  if (!r.ok) { const e = new Error(j.error || 'server_error'); e.code = j.error || 'server_error'; e.data = j; e.status = r.status; if (r.status === 401 && action !== 'otp.verify') { await sb.auth.signOut(); go('#/login'); } throw e; }
+  if (!r.ok) { const e = new Error(j.error || 'server_error'); e.code = j.error || 'server_error'; e.data = j; e.status = r.status; if (r.status === 401 && action !== 'otp.verify') { clearBootCache(); S.fromCache = false; await sb.auth.signOut(); go('#/login'); } throw e; }
   return j;
 }
 const errText = e => ERR[e.code] || e.message || ERR.server_error;
 
-async function loadMe() {
-  const me = await api('me');
+// ---------- boot cache: last `me` + astrologer list, so a signed-in cold start paints Home at once ----------
+// Only used when the stored Supabase session belongs to the same user. Missing, old or corrupt -> normal path.
+const BOOT_KEY = 'zo-boot-cache', BOOT_MAX_AGE = 7 * 864e5;
+function storedUid() {
+  try { const a = JSON.parse(localStorage.getItem('zoastro-auth') || 'null'); return (a && a.user && a.user.id) || (a && a.currentSession && a.currentSession.user && a.currentSession.user.id) || null; } catch { return null; }
+}
+function readBootCache() {
+  try {
+    const c = JSON.parse(localStorage.getItem(BOOT_KEY) || 'null');
+    if (!c || c.v !== 1 || !c.uid || !c.me || typeof c.me.profile !== 'object' || !c.me.profile || !c.me.wallet) return null;
+    if (!Array.isArray(c.astros) || !c.astros.length || !c.astros.every(a => a && typeof a.id === 'string')) return null;
+    if (!(Date.now() - c.at < BOOT_MAX_AGE)) return null;
+    if (c.uid !== storedUid()) return null;
+    return c;
+  } catch { return null; }
+}
+function writeBootCache() {
+  try {
+    const uid = storedUid() || S.profile?.user_id; if (!uid || !S.me || !S.astros.length) return;
+    // The live chat is never cached: a stale "Chat in progress" is worse than one appearing a moment later.
+    const me = { ...S.me, session: null };
+    localStorage.setItem(BOOT_KEY, JSON.stringify({ v: 1, uid, at: Date.now(), me, astros: S.astros }));
+  } catch {}
+}
+function clearBootCache() { try { localStorage.removeItem(BOOT_KEY); } catch {} }
+function setAstros(data) { S.astros = data; S.astroMap = Object.fromEntries(data.map(a => [a.id, a])); }
+function hydrateFromCache() {
+  const c = readBootCache(); if (!c) return false;
+  try { applyMe(c.me); setAstros(c.astros); S.meAt = 0; S.fromCache = true; return true; }
+  catch { Object.assign(S, { profile: null, wallet: null, live: null, astros: [], astroMap: {}, fromCache: false }); clearBootCache(); return false; }
+}
+// After a cached paint: fetch fresh data, re-render the screen if it changed and the user has not moved on.
+async function refreshFromNetwork(route) {
+  const before = JSON.stringify([{ ...S.me, session: null }, S.astros]);
+  const [, astros] = await Promise.all([loadMe(), sb.from('astro_astrologers').select('*').order('sort').then(({ data, error }) => { if (error) throw error; return data; })]);
+  if (Array.isArray(astros) && astros.length) setAstros(astros);
+  S.fromCache = false; writeBootCache();
+  const changed = JSON.stringify([{ ...S.me, session: null }, S.astros]) !== before || !!S.live;
+  const busy = document.querySelector('#sheetRoot .sheet') || (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
+  if (changed && S.route === route && !busy && !navBusy) render();
+  return changed;
+}
+
+function applyMe(me) {
   S.profile = me.profile; S.wallet = me.wallet; S.live = isLive(me.session) ? me.session : null;
   S.meta = { ai: me.ai_live, payments: me.payments, pricing: me.pricing };
   // Newer `me` fields (may be missing on older backends).
@@ -73,11 +126,16 @@ async function loadMe() {
   S.firstRecharge = !!me.first_recharge_eligible;
   return me;
 }
+async function loadMe() {
+  const me = applyMe(await api('me'));
+  writeBootCache();
+  return me;
+}
 async function loadAstros() {
   if (S.astros.length) return;
   const { data, error } = await sb.from('astro_astrologers').select('*').order('sort');
   if (error) throw error;
-  S.astros = data; S.astroMap = Object.fromEntries(data.map(a => [a.id, a]));
+  setAstros(data); writeBootCache();
 }
 async function refreshWallet() {
   const { data } = await sb.from('astro_wallets').select('*').single();
@@ -98,55 +156,139 @@ function needBirth(why) {
 
 // ---------- router ----------
 const routes = {};
+const TABBED = ['home', 'chats', 'kundli', 'tarot', 'profile'];
+const routeOf = h => (String(h || '').match(/^#\/([^/?]*)/) || [, 'home'])[1] || 'home';
+// Wraps a promise so a hung network call becomes a 'network' error (shows Retry instead of a stuck splash).
+const netTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => { const e = new Error('network'); e.code = 'network'; rej(e); }, ms))]);
 function go(h) { if (location.hash === h) render(); else location.hash = h; }
+
+// In-app navigation stack of visited hash routes (the Android back button walks this, never the browser history).
+// Home and login are roots; a tab root sits directly on Home; revisiting an entry truncates back to it.
+const NAV = [];
+function trackNav(h) {
+  const name = routeOf(h);
+  if (name === 'home' || name === 'login') { NAV.length = 0; NAV.push(h); return; }
+  if (TABBED.includes(name)) { NAV.length = 0; NAV.push('#/home', h); return; }
+  const i = NAV.lastIndexOf(h);
+  if (i >= 0) NAV.length = i + 1; else NAV.push(h);
+}
+// navBusy: a back navigation was started and the render for its target has not finished yet (capped at 1.2 s).
+let navBusy = false, navBusyT = 0, navGen = 0, refreshing = false;
+function setNavBusy(on) { navBusy = on; clearTimeout(navBusyT); if (on) { navGen++; navBusyT = setTimeout(() => { navBusy = false; }, 1200); } }
+// Go to the previous in-app screen (Home when there is none). Uses location.replace so the browser history never grows
+// and nothing ever steps outside the app's own page.
+function navBack() {
+  const cur = location.hash || '#/home';
+  if (NAV.length && NAV[NAV.length - 1] === cur) NAV.pop();
+  const to = NAV[NAV.length - 1] || '#/home';
+  setNavBusy(true);
+  if (to === cur) { render(); return to; }
+  location.replace(to);
+  return to;
+}
+
+// Render tokens: every render gets a sequence number. A render that a newer navigation has overtaken is "stale":
+// it may still be awaiting the network (e.g. Wallet's refreshWallet) when the user is already on Settings.
+// setView() drops a stale paint, and a stale render never shows the fatal screen or runs S.after.
+// Identity: paints made synchronously inside a route function are attributed exactly (paintOwner). A paint made
+// after an await cannot be attributed, so it is treated as stale when an older render is still in flight and the
+// newest render has already painted (or finished). Older renders count as in flight for at most 10 s.
+let renderSeq = 0, paintOwner = 0, newestPainted = false;
+const inflight = new Map(); // seq -> start time
+const isNewest = seq => seq === renderSeq;
+function staleInFlight() { const now = Date.now(); for (const [k, t] of inflight) { if (k < renderSeq && now - t < 10000) return true; } return false; }
 async function render() {
+  const my = ++renderSeq; newestPainted = false; inflight.set(my, Date.now());
   clearTimers(); closeSheet();
   const h = location.hash || '#/home';
   const [, name, arg] = h.match(/^#\/([^/]*)\/?(.*)$/) || [, 'home', ''];
-  const { data: { session } } = await sb.auth.getSession();
+  trackNav(h);
+  const gen = navGen; // only a render that started after the back press may clear navBusy
+  try { return await renderRoute(name, arg, my); }
+  finally { inflight.delete(my); if (isNewest(my)) newestPainted = true; if (navBusy && gen === navGen) setNavBusy(false); }
+}
+async function renderRoute(name, arg, my) {
+  const fatal = e => { if (isNewest(my)) renderFatal(e); };
+  // Painted from the boot cache: trust the stored session for this paint, the background refresh re-checks it.
+  let session;
+  if (S.fromCache && S.profile) session = { cached: true };
+  else {
+    try { session = (await netTimeout(sb.auth.getSession(), 10000)).data.session; } catch (e) { return fatal(e); }
+  }
+  if (!isNewest(my)) return; // overtaken while checking the session
   if (!session && name !== 'login') return go('#/login');
   if (session && !S.profile && name !== 'login') {
-    try { await Promise.all([loadMe(), loadAstros()]); } catch (e) { return renderFatal(e); }
+    try { await netTimeout(Promise.all([loadMe(), loadAstros()]), 15000); } catch (e) { return fatal(e); }
+    if (!isNewest(my)) return;
   }
   // Birth details can be skipped; they are asked for again before anything that needs a Kundli.
   if (session && S.profile && !S.profile.chart && !['onboard', 'login'].includes(name)) {
     if (!birthSkipped() || NEEDS_CHART.includes(name)) return needBirth(NEEDS_CHART.includes(name) ? name : '');
   }
   S.route = name;
-  const tabbed = ['home', 'chats', 'kundli', 'tarot', 'profile'].includes(name);
+  const tabbed = TABBED.includes(name);
   $('#tabs').hidden = !tabbed;
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === name));
   const fn = routes[name] || routes.home;
-  try { await fn(decodeURIComponent(arg || '')); } catch (e) { console.error(e); renderFatal(e); }
+  let shown;
+  paintOwner = my; // paints during the route's synchronous part belong to this render
+  try { shown = Promise.resolve(fn(decodeURIComponent(arg || ''))); } catch (e) { shown = Promise.reject(e); } finally { paintOwner = 0; }
+  if (S.fromCache && !refreshing && name !== 'login') {
+    refreshing = true;
+    refreshFromNetwork(name).catch(e => console.warn('background refresh', e && (e.code || e.message))).finally(() => { refreshing = false; });
+  }
+  try { await shown; } catch (e) { console.error(e); fatal(e); }
+  if (!isNewest(my)) return;
   // One-shot hook for work that must run after the next screen has rendered (e.g. a sheet that render() would close).
   const after = S.after; S.after = null; if (typeof after === 'function') { try { after(); } catch (e) { console.error(e); } }
 }
 function renderFatal(e) {
-  $('#view').innerHTML = `<div class="boot"><p>${esc(errText(e))}</p><button class="btn3" id="retry">Retry</button></div>`;
-  $('#retry').onclick = () => { S.profile = null; render(); };
+  $('#tabs').hidden = true;
+  $('#view').innerHTML = `<div class="boot"><img class="st-logo" src="img/icon-192.png" alt=""><p class="h2">Couldn't connect</p><p class="mut">${esc(errText(e))}</p><button class="btn3" id="retry">Retry</button></div>`;
+  $('#retry').onclick = () => { S.profile = null; S.fromCache = false; render(); };
 }
 window.addEventListener('hashchange', render);
-const setView = html => { const v = $('#view'); v.innerHTML = html; return v; };
+function setView(html) {
+  const owner = paintOwner;
+  const stale = owner ? !isNewest(owner) : (staleInFlight() && newestPainted);
+  if (stale) {
+    // Paint from an overtaken render: build it off-screen so the caller's own lookups still work, show nothing.
+    console.warn('setView: dropped a paint from a stale navigation');
+    const off = document.createElement('main'); off.className = 'view'; off.innerHTML = html; return off;
+  }
+  if (!owner || isNewest(owner)) newestPainted = newestPainted || !!owner || !staleInFlight();
+  const v = $('#view'); v.innerHTML = html; return v;
+}
 const topbar = (title, back = true, right = '') => `<header class="top">${back ? `<button class="ibtn" data-back aria-label="Back">${ICON.back}</button>` : ''}<h1>${esc(title)}</h1>${right}</header>`;
 const walletPill = () => `<a class="wpill" href="#/wallet" aria-label="Wallet">${ICON.wallet.replace('<svg', '<svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"')}<b data-bal>${rupee(S.wallet?.balance)}</b></a>`;
-document.addEventListener('click', e => { if (e.target.closest('[data-back]')) { history.length > 1 ? history.back() : go('#/home'); } });
+document.addEventListener('click', e => { if (e.target.closest('[data-back]')) navBack(); });
 
 // ---------- Android hardware back (Capacitor @capacitor/app; no-op in a plain browser) ----------
 // Sheet open -> close it (as a scrim tap, so its onClose runs). Tab root other than Home -> Home.
-// Any other screen -> previous screen. Home (or login) -> leave the app.
+// Any other screen -> previous screen on the in-app stack (Home if empty). Home or login -> "Press back again
+// to exit", and a second press within 2 s minimises the app. Presses within 350 ms of the last one, or while a
+// back navigation has not rendered yet, are ignored. Never touches history.back(), so it cannot leave the page.
 const TAB_ROOTS = ['chats', 'kundli', 'tarot', 'profile'];
+const BACK_DEBOUNCE = 350, EXIT_WINDOW = 2000;
+let lastBackAt = -1e9, exitArmedAt = -1e9;
 function onHardwareBack() {
+  const now = Date.now();
+  if (now - lastBackAt < BACK_DEBOUNCE) return 'ignored';
+  lastBackAt = now;
+  if (navBusy) return 'busy';
   const scrim = document.querySelector('#sheetRoot .scrim');
   if (scrim) { scrim.click(); return 'sheet'; }
   if (document.querySelector('#sheetRoot .sheet')) { closeSheet(); return 'sheet'; }
-  const name = ((location.hash || '#/home').match(/^#\/([^/?]*)/) || [, 'home'])[1] || 'home';
+  const name = routeOf(location.hash || '#/home');
   if (name === 'home' || name === 'login') {
+    if (now - exitArmedAt > EXIT_WINDOW) { exitArmedAt = now; toast('Press back again to exit', EXIT_WINDOW); return 'arm'; }
+    exitArmedAt = -1e9; $('#toast').hidden = true;
     const App = window.Capacitor?.Plugins?.App;
-    if (App) { (App.minimizeApp ? App.minimizeApp() : App.exitApp()).catch?.(() => App.exitApp && App.exitApp()); }
+    if (App) { const p = App.minimizeApp ? App.minimizeApp() : App.exitApp && App.exitApp(); if (p && p.catch) p.catch(() => App.exitApp && App.exitApp()); }
     return 'exit';
   }
-  if (TAB_ROOTS.includes(name)) { go('#/home'); return 'home'; }
-  if (history.length > 1) history.back(); else go('#/home');
+  if (TAB_ROOTS.includes(name)) { NAV.length = 0; setNavBusy(true); go('#/home'); return 'home'; }
+  navBack();
   return 'back';
 }
 (function wireBack() {
@@ -627,17 +769,25 @@ routes.profile = async () => {
     <button class="btn2" id="out">Log out</button>
     <p class="small" style="text-align:center">Astro demo · AI astrologers give guidance, not professional advice. Tele-MANAS helpline 14416.</p></div>`);
   $('#ft', v).onchange = async e => { try { const r = await api('settings.save', { fast_timers: e.target.checked }); S.profile = r.profile; toast(e.target.checked ? 'Fast timers on for new chats' : 'Fast timers off'); } catch (er) { toast(errText(er)); } };
-  $('#out', v).onclick = async () => { await sb.auth.signOut(); Object.assign(S, { profile: null, wallet: null, live: null }); go('#/login'); };
+  $('#out', v).onclick = async () => { clearBootCache(); await sb.auth.signOut(); Object.assign(S, { profile: null, wallet: null, live: null, fromCache: false }); go('#/login'); };
 };
 
 // ---------- boot ----------
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { S.profile = null; } });
+sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { S.profile = null; S.fromCache = false; clearBootCache(); } });
+// Signed-in cold start with a valid cache: state is ready before the modules load, so the first render paints Home
+// without waiting on the network (mod-onboard skips the S01 splash when S.fromCache is set).
+hydrateFromCache();
 
 // Shared kit for feature modules (web/mod-*.js). Modules register or override routes on ZO.routes
 // and can add ERR messages. First render waits until every module script has loaded.
 window.ZO = { CFG, sb, FN, S, routes, ERR, RASHI, RASHI_EN, GLYPH, INTERESTS, CITIES, ICON,
   $, esc, rupee, mmss, fmtD, fmtT, isLive, fmtDT, avatar, toast, clearTimers, every, api, errText, loadMe, loadAstros, refreshWallet, passOn,
-  go, render, renderFatal, skipBirth, birthSkipped, needBirth, setView, topbar, walletPill, openSheet, closeSheet, ask, suggestedAstro, pricingLine, rechargeSheet, payFlow, chartSVG, loadScript, onHardwareBack };
-if (document.readyState === 'complete') render(); else window.addEventListener('load', render, { once: true });
+  go, render, renderFatal, navBack, NAV, clearBootCache, skipBirth, birthSkipped, needBirth, setView, topbar, walletPill, openSheet, closeSheet, ask, suggestedAstro, pricingLine, rechargeSheet, payFlow, chartSVG, loadScript, onHardwareBack, _back: onHardwareBack };
+// First render as soon as the document is parsed: the mod scripts after app.js are synchronous, so they have all
+// registered their routes by DOMContentLoaded. No waiting for images or fonts (the old window 'load').
+let started = false;
+const start = () => { if (started) return; started = true; render(); };
+window.ZO.start = start;
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true }); else start();
 })();

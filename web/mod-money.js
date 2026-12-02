@@ -39,7 +39,7 @@ const bonusFor = (amt, c, elig) => elig && c.first_recharge_bonus ? Math.min(c.f
 const passOn = () => Z.passOn();
 const shortId = id => String(id || '').replace(/-/g, '').slice(0, 10).toUpperCase();
 const LOCK = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
-const lockBox = (what, inner) => `<div class="zm-lock"><div class="zm-blur" aria-hidden="true">${inner}</div><div class="zm-lockcta">${LOCK}<p class="h2">${esc(what)}</p><p class="small">Included with Zo Pass · ${rupee(price('pass'))} for 30 days</p><a class="btn" href="#/pass">Access with ZO PASS</a></div></div>`;
+const lockBox = (what, inner, sub = '') => `<div class="zm-lock"><div class="zm-blur" aria-hidden="true">${inner}</div><div class="zm-lockcta">${LOCK}<p class="h2">${esc(what)}</p><p class="small">${esc(sub || `Included with Zo Pass · 30 days, no auto-renew`)}</p><a class="btn" href="#/pass">Unlock with Zo Pass ${rupee(price('pass'))}</a></div></div>`;
 
 // ---------- S22 Kundli ----------
 const PL_NAME = { Su: 'Sun', Mo: 'Moon', Ma: 'Mars', Me: 'Mercury', Ju: 'Jupiter', Ve: 'Venus', Sa: 'Saturn', Ra: 'Rahu', Ke: 'Ketu' };
@@ -84,7 +84,7 @@ Z.routes.kundli = async (arg) => {
   let style = p.chart_style === 'south' ? 'south' : 'north';
   const tobUnknown = p.tob_unknown || c.tobKnown === false;
   const v = setView(`${topbar('Kundli', false, `<button class="ibtn" id="kEdit" aria-label="Edit birth details"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>`)}
-    <div class="zm-tabs" role="tablist">${KTABS.map(([k, l]) => `<button role="tab" data-k="${k}" class="${k === tab ? 'on' : ''}">${l}${k !== 'chart' && !passOn() ? ' ' + LOCK : ''}</button>`).join('')}</div>
+    <div class="zm-tabs" role="tablist">${KTABS.map(([k, l]) => `<button role="tab" data-k="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div>
     <div class="scroll" id="kb"></div>`);
   $('#kEdit', v).onclick = () => Z.editBirth();
   const head = `<div class="card row"><div class="grow"><p class="h2">${esc(p.name)}</p><p class="small">${esc(fmtD(p.dob))} · ${tobUnknown ? 'time unknown' : esc((p.tob || '').slice(0, 5))} · ${esc(p.place)}</p></div><span class="tag">${Z.GLYPH[c.moonS] || ''} ${esc(Z.RASHI[c.moonS] || c.rashi)}</span></div>
@@ -98,25 +98,32 @@ Z.routes.kundli = async (arg) => {
         <p class="small" style="text-align:center">${Object.entries(PL_NAME).filter(([k]) => JSON.stringify(housesOf(c)).includes('"' + k)).map(([k, n]) => `${k} ${n}`).join(' · ')}${style === 'north' ? '. Numbers are signs.' : ''}${(c.planets || []).some(x => x.retro) ? ' * retrograde.' : ''}</p></div>
       <div class="card"><div class="kv"><span>Lagna (ascendant)</span><span>${esc(c.lagna)}${esc(lagDeg)}${tobUnknown ? ' (approx.)' : ''}</span></div><div class="kv"><span>Rashi (moon sign)</span><span>${esc(c.rashi)} · ${esc(c.rashi_en)}</span></div><div class="kv"><span>Nakshatra</span><span>${esc(c.nak)}${c.pada ? ' · pada ' + esc(c.pada) : ''}</span></div><div class="kv"><span>Sun sign</span><span>${esc(c.sun)}</span></div></div>
       ${c.approxPlace ? '<p class="small">We did not recognise the birth place, so Delhi coordinates were used. Edit to a major city for better accuracy.</p>' : ''}
-      ${passOn() ? '' : `<a class="card row zm-upsell" href="#/pass">${LOCK}<div class="grow"><p class="h2" style="font-size:15px">Planets, Dasha and Dosh</p><p class="small">Unlock your full Kundli with Zo Pass</p></div><span class="btn3">${rupee(price('pass'))}</span></a>`}`,
+      ${passOn() ? '' : `<a class="card row zm-upsell" href="#/pass">${LOCK}<div class="grow"><p class="h2" style="font-size:15px">Full dasha timeline and dosh details</p><p class="small">Planets are free. Unlock the rest with Zo Pass</p></div><span class="btn3">${rupee(price('pass'))}</span></a>`}`,
     planets: () => {
       const pl = Array.isArray(c.planets) ? c.planets : null;
       const table = rows => `<div class="card zm-table"><div class="zm-tr zm-th"><span>Planet</span><span>Sign</span><span>House</span><span>Degree</span></div>${rows.map(x => `<div class="zm-tr"><span><b>${esc(x.name || PL_NAME[x.key] || x.key)}</b>${x.retro ? ' <span class="tag r">R</span>' : ''}</span><span>${esc(x.sign_name || (Number.isInteger(x.sign) ? Z.RASHI[x.sign] : x.sign) || '')}</span><span>${esc(x.house ?? '')}</span><span>${x.deg != null ? esc(Number(x.deg).toFixed(1)) + '°' : ''}</span></div>`).join('')}</div>`;
-      if (!passOn()) return lockBox('See all 9 planets with sign, house and degree', table(Object.keys(PL_NAME).map((k, i) => ({ key: k, sign_name: Z.RASHI[(i * 5) % 12], house: (i * 7) % 12 + 1, deg: (i * 3.7) % 30 })))) + pandit;
       if (!pl || !pl.length) return `<div class="card empty">Planet positions are being calculated for your chart. Check back in a little while.</div>${pandit}`;
       return table(pl) + `<p class="small">R = retrograde (vakri). Degrees are within the sign, sidereal (Lahiri).</p>${pandit}`;
     },
     dasha: () => {
       const d = Array.isArray(c.dasha) ? c.dasha : [];
       const list = `<div class="card dasha">${d.map(x => `<div class="kv${x.lord === c.cur ? ' cur' : ''}"><span>${esc(x.lord)}${x.lord === c.cur ? ' · now' : ''}</span><span>${esc(fmtD(x.from))} – ${esc(fmtD(x.to))}</span></div>`).join('')}</div>`;
-      if (!passOn()) return lockBox('Your Vimshottari dasha timeline', list) + pandit;
-      return `<div class="card"><div class="kv cur"><span>Current mahadasha</span><span class="gold">${esc(c.cur)} till ${esc(fmtD(c.curTo))}</span></div></div><p class="sec">Vimshottari dasha</p>${list}${pandit}`;
+      const now = c.cur ? `<div class="card col zm-dnow"><p class="small gold">CURRENT MAHADASHA</p><p class="h2">${esc(c.cur)} mahadasha</p>${c.curTo ? `<p class="small">Chal rahi hai ${esc(fmtD(c.curTo))} tak</p>` : ''}</div>` : '';
+      if (!passOn()) {
+        const next = d.find(x => x.from && c.curTo && String(x.from).slice(0, 10) >= String(c.curTo).slice(0, 10));
+        return now + lockBox('Full dasha timeline and what comes next', list || '<div class="card dasha"></div>', `${next ? 'Next dasha, its dates' : 'Every dasha with dates'} and when your next change starts`) + pandit;
+      }
+      return `${now}<p class="sec">Vimshottari dasha</p>${list}${pandit}`;
     },
     dosh: () => {
       const D = c.dosh;
       const items = [['mangal', 'Mangal dosh'], ['kaal_sarp', 'Kaal Sarp dosh'], ['sade_sati', 'Shani Sade Sati']];
-      const cards = src => items.map(([k, l]) => { const x = (src || {})[k] || {}; return `<div class="card col"><div class="row"><p class="h2 grow">${l}</p>${x.present ? '<span class="tag r">Present</span>' : '<span class="tag g">Not present</span>'}</div>${x.phase ? `<p class="small gold">Phase: ${esc(x.phase)}</p>` : ''}<p class="mut">${esc(x.note || '')}</p></div>`; }).join('');
-      if (!passOn()) return lockBox('Check Mangal, Kaal Sarp and Sade Sati', cards({ mangal: { present: true, note: 'Hidden until you unlock.' }, kaal_sarp: { note: 'Hidden until you unlock.' }, sade_sati: { note: 'Hidden until you unlock.' } })) + pandit;
+      const cards = (src, notes = true) => items.map(([k, l]) => { const x = (src || {})[k] || {}; return `<div class="card col"><div class="row"><p class="h2 grow">${l}</p>${x.present ? '<span class="tag r">Found</span>' : '<span class="tag g">Not found</span>'}</div>${x.phase ? `<p class="small gold">Phase: ${esc(x.phase)}</p>` : ''}${notes ? `<p class="mut">${esc(x.note || '')}</p>` : ''}</div>`; }).join('');
+      if (!passOn() && D) {
+        const found = items.filter(([k]) => D[k]?.present).map(([, l]) => l);
+        const fake = '<div class="card col"><p class="h2">What it means for you</p><p class="mut">Asar, kab tak rahega, aur kin cheezon par dhyan dena hai.</p></div><div class="card col"><p class="h2">Simple remedies</p><p class="mut">Ghar par kiye ja sakne wale aasaan upay. No paid pujas.</p></div>';
+        return cards(D, false) + lockBox(found.length ? `What ${found.join(' and ')} means for you` : 'Detailed effects and remedies', fake, 'Effects, timing and simple remedies for your chart') + pandit;
+      }
       if (!D) return `<div class="card empty">Dosh analysis is being prepared for your chart. Ask Pandit ji meanwhile.</div>${pandit}`;
       return cards(D) + `<p class="small">A dosh is not a curse. Pandit ji can explain what it means for you, with simple remedies. No paid pujas.</p>${pandit}`;
     },
@@ -433,21 +440,26 @@ const defaultPack = (packs, need, bal) => {
   return ps.find(p => p >= short) || ps[ps.length - 1];
 };
 Z.defaultPack = defaultPack;
-Z.rechargeSheet = function rechargeSheet({ need = 0, reason = '', after, rate = 0 } = {}) {
+// onPaid(paid): optional. Called instead of the success screen when the payment succeeds (e.g. the chat lock sheet
+// continues the chat straight away). `after` still runs from the result screen when onPaid is not given.
+Z.rechargeSheet = function rechargeSheet({ need = 0, reason = '', after, rate = 0, onPaid } = {}) {
   let c = { ...DEF, packs: S.meta?.pricing?.packs || DEF.packs };
   let elig = S.meX?.first_recharge_eligible;
   let amt = defaultPack(c.packs, need, S.wallet?.balance), custom = false;
   const sh = openSheet(`<div class="row"><p class="h2 grow">Add money</p><span class="tag r">TEST MODE</span></div>${reason ? `<p class="mut">${esc(reason)}</p>` : ''}
     <div id="frb"></div>
-    <p class="small">Balance <b data-bal>${rupee(S.wallet?.balance)}</b> · ${rate > 0 ? `Chat ${rupee(rate)}/min` : `Chat from ${rupee(rateRange()[0])}/min`}</p>
+    <p class="small">Balance <b data-bal>${rupee(S.wallet?.balance)}</b> · ${rate > 0 ? `Chat ${rupee(rate)}/min` : `Chat from ${rupee(rateRange()[0])}/min`}${Number(S.wallet?.balance) > 0 ? ' · minutes include your balance' : ''}</p>
     <div class="packs" id="pk"></div>
     <div class="fld" id="cw" hidden><label for="ca">Enter amount (₹${c.custom_min} to ₹${Number(c.custom_max).toLocaleString('en-IN')})</label><input id="ca" class="inp" inputmode="numeric" maxlength="5" placeholder="e.g. 300"><p class="err-t" id="ce" hidden></p></div>
     <button class="btn" id="pay"></button>
     <p class="small" style="text-align:center">All amounts include 18% GST. Test mode: no real money moves.</p>`);
   const minRate = rate > 0 ? rate : rateRange()[0];
-  const minutes = a => Math.floor(a / minRate);
+  const bal0 = Number(S.wallet?.balance) || 0;
+  // Minutes the wallet will buy after this top-up: current balance + pack (+ first-recharge bonus).
+  const minutes = a => Math.floor((bal0 + a + bonusFor(a, c, elig)) / minRate);
   const draw = () => {
-    const bonusTxt = a => { const b = bonusFor(a, c, elig); return b ? `<small class="ok">+${rupee(b)} bonus</small>` : `<small>${rate > 0 ? '' : 'up to '}${minutes(a)} min chat</small>`; };
+    const minTxt = a => `${rate > 0 ? '' : 'up to '}${minutes(a)} min${bal0 > 0 ? ' total' : ' chat'}`;
+    const bonusTxt = a => { const b = bonusFor(a, c, elig); return b ? `<small class="ok">+${rupee(b)} bonus</small><small>${minTxt(a)}</small>` : `<small>${minTxt(a)}</small>`; };
     $('#pk', sh).innerHTML = c.packs.map(p => `<button class="pack${!custom && p === amt ? ' on' : ''}" data-p="${p}">${rupee(p)}${bonusTxt(p)}</button>`).join('') + `<button class="pack${custom ? ' on' : ''}" data-p="custom">Custom<small>₹${c.custom_min}+</small></button>`;
     $('#frb', sh).innerHTML = elig && c.first_recharge_bonus ? `<div class="zm-bonus"><b>First recharge bonus</b><span>Get ${c.first_recharge_bonus.pct}% extra, up to ${rupee(c.first_recharge_bonus.cap)}, on your first recharge.</span></div>` : '';
     $('#cw', sh).hidden = !custom;
@@ -466,7 +478,7 @@ Z.rechargeSheet = function rechargeSheet({ need = 0, reason = '', after, rate = 
     b.disabled = !amt; b.textContent = amt ? `Add ${rupee(amt)}${bn ? ` · get ${rupee(amt + bn)}` : ''}` : 'Enter an amount';
   };
   $('#ca', sh).oninput = validate;
-  $('#pay', sh).onclick = () => { if (!amt) return; closeSheet(); Z.payFlow('recharge', amt, after); };
+  $('#pay', sh).onclick = () => { if (!amt) return; closeSheet(); Z.payFlow('recharge', amt, after, { onPaid }); };
   draw();
   cfg().then(x => { if (!sh.isConnected) return; c = { ...x, packs: x.packs || c.packs }; if (!c.packs.includes(amt) && !custom) amt = defaultPack(c.packs, need, S.wallet?.balance); draw(); });
   if (elig === undefined) Z.meX(true).then(m => { if (!sh.isConnected) return; elig = !!m.first_recharge_eligible; draw(); });
@@ -478,11 +490,11 @@ const plainReason = r => { for (const [re, t] of REASON) if (re.test(r || '')) r
 const OK_SVG = '<svg class="big-ok" viewBox="0 0 88 88" role="img" aria-label="Payment successful"><circle cx="44" cy="44" r="40" fill="#123A2A" stroke="#7EE2B0" stroke-width="3"/><path d="M28 45l11 11 21-23" fill="none" stroke="#7EE2B0" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const BAD_SVG = '<svg class="big-ok" viewBox="0 0 88 88" role="img" aria-label="Payment failed"><circle cx="44" cy="44" r="40" fill="#3A1218" stroke="#FF7A8A" stroke-width="3"/><path d="M30 30l28 28M58 30L30 58" stroke="#FF7A8A" stroke-width="5" stroke-linecap="round"/></svg>';
 
-Z.payFlow = async function payFlow(purpose, amount, after) {
+Z.payFlow = async function payFlow(purpose, amount, after, opts = {}) {
   let order;
   try { order = await api('pay.create', { purpose, amount }); } catch (e) { return toast(errText(e)); }
-  if (order.provider === 'razorpay' && window.Razorpay !== undefined) return razorpay(order, after);
-  if (order.provider === 'razorpay') { await loadScript('https://checkout.razorpay.com/v1/checkout.js').catch(() => {}); if (window.Razorpay) return razorpay(order, after); }
+  if (order.provider === 'razorpay' && window.Razorpay !== undefined) return razorpay(order, after, opts);
+  if (order.provider === 'razorpay') { await loadScript('https://checkout.razorpay.com/v1/checkout.js').catch(() => {}); if (window.Razorpay) return razorpay(order, after, opts); }
   const amt = order.amount || amount;
   const label = purpose === 'pass' ? (passOn() ? 'Extend Zo Pass · +30 days' : 'Zo Pass · 30 days') : 'Wallet recharge';
   const sh = openSheet(`<div class="row"><p class="h2 grow">Pay ${rupee(amt)}</p><span class="tag r">TEST MODE</span></div>
@@ -496,7 +508,7 @@ Z.payFlow = async function payFlow(purpose, amount, after) {
   let inCheckout = true;
   const cancel = () => { if (!inCheckout) return; inCheckout = false; api('pay.confirm', { payment_id: order.payment_id, outcome: 'failure', reason: 'Checkout closed' }).catch(() => {}); toast('Payment cancelled. No money taken.'); };
   $('#cx', sh).onclick = () => { closeSheet(); cancel(); };
-  const ctx = { sh, purpose, amount: amt, after, payment_id: order.payment_id };
+  const ctx = { sh, purpose, amount: amt, after, payment_id: order.payment_id, onPaid: opts?.onPaid };
   const settle = async (outcome) => {
     inCheckout = false;
     sh.innerHTML = '<div class="boot" style="padding:30px"><div class="spin"></div><p>Confirming payment…</p></div>';
@@ -518,6 +530,7 @@ function showResult(ctx, r) {
   if (st === 'paid' || st === 'success') {
     const bonus = Number(r.bonus) || 0, bal = r.balance ?? S.wallet?.balance;
     if (purpose === 'recharge' && S.meX) S.meX.first_recharge_eligible = false;
+    if (typeof ctx.onPaid === 'function') { closeSheet(); try { ctx.onPaid({ purpose, amount, bonus, balance: bal, result: r }); } catch (e) { console.error(e); } return; }
     sh.innerHTML = `${OK_SVG}<p class="h2" style="text-align:center">${purpose === 'pass' ? 'Zo Pass active' : rupee(amount) + ' added'}</p>
       <div class="card">${[
         ['Amount paid', rupee(amount)], bonus ? ['First recharge bonus', '<b class="ok">+' + esc(rupee(bonus)) + '</b>'] : null,
@@ -532,7 +545,7 @@ function showResult(ctx, r) {
   } else {
     sh.innerHTML = `${BAD_SVG}<p class="h2" style="text-align:center">Payment failed</p><p class="mut" style="text-align:center">${esc(plainReason(r.reason))} No money was taken and nothing was added.</p>
       <button class="btn" id="retry">Try again</button><button class="link" id="done" style="align-self:center">Not now</button>`;
-    $('#retry', sh).onclick = () => { closeSheet(); Z.payFlow(purpose, amount, after); };
+    $('#retry', sh).onclick = () => { closeSheet(); Z.payFlow(purpose, amount, after, { onPaid: ctx.onPaid }); };
     $('#done', sh).onclick = closeSheet;
   }
 }
@@ -563,7 +576,7 @@ function pendingView(ctx) {
 }
 
 function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
-function razorpay(order, after) {
+function razorpay(order, after, opts = {}) {
   const rz = new window.Razorpay({
     key: order.key_id, order_id: order.order_id, amount: order.amount * 100, currency: 'INR', name: 'Astro',
     description: order.purpose === 'pass' ? 'Zo Pass · 30 days' : 'Wallet recharge', theme: { color: '#6E22B0' },
@@ -571,7 +584,7 @@ function razorpay(order, after) {
     handler: async (resp) => {
       try {
         const r = await api('pay.confirm', { payment_id: order.payment_id, ...resp }); await Z.refreshWallet();
-        const sh = openSheet('<div></div>'); showResult({ sh, purpose: order.purpose, amount: order.amount, after, payment_id: order.payment_id }, r);
+        const sh = openSheet('<div></div>'); showResult({ sh, purpose: order.purpose, amount: order.amount, after, payment_id: order.payment_id, onPaid: opts?.onPaid }, r);
       } catch (e) { toast(errText(e)); after ? after() : Z.render(); }
     },
     modal: { ondismiss: async () => { await api('pay.confirm', { payment_id: order.payment_id, reason: 'Checkout closed' }).catch(() => {}); toast('Payment cancelled. No money taken.'); } },
@@ -581,16 +594,29 @@ function razorpay(order, after) {
 }
 
 // ---------- S28 Zo Pass ----------
+// What the pass really contains (backend astro_pay_settle: +30 days, +30 chat minutes, +3 Tarot; client: full Kundli tabs).
+const PASS_MIN = 30, PASS_TAROT = 3;
 Z.routes.pass = async () => {
   await Z.refreshWallet();
-  const w = S.wallet || {}, on = passOn(), P = price('pass');
-  const rows = [['Chat with astrologers', rateRangeTxt(), '30 minutes included'], ['Tarot readings', `${rupee(price('tarot'))} each (first free)`, '3 readings included'], ['Kundli', 'Chart, Lagna, Rashi, Nakshatra', 'Full: planets, dasha, dosh'], ['Validity', '-', '30 days'], ['Auto-renew', '-', 'Never']];
+  const w = S.wallet || {}, on = passOn(), P = price('pass'), T = price('tarot'), [lo, hi] = rateRange();
+  const inr = n => '₹' + Number(n).toLocaleString('en-IN');
+  const range = (a, b) => a === b ? inr(a) : `${inr(a)}–${Number(b).toLocaleString('en-IN')}`;
+  const chatLo = PASS_MIN * lo, chatHi = PASS_MIN * hi, tarotV = PASS_TAROT * T, valLo = chatLo + tarotV, valHi = chatHi + tarotV;
+  const rows = [['Chat with astrologers', rateRangeTxt(), `${PASS_MIN} minutes included`], ['Tarot readings', `${rupee(T)} each (first free)`, `${PASS_TAROT} readings included`], ['Kundli', 'Chart, planets, current dasha, dosh check', 'Plus full dasha timeline, dosh effects and remedies'], ['Validity', '-', '30 days'], ['Auto-renew', '-', 'Never']];
+  const cta = on ? `Extend · ${rupee(P)} for 30 days` : `Get Zo Pass · ${rupee(P)}`;
   const v = setView(`${topbar('Zo Pass')}<div class="scroll">
-    <div class="zp zm-passhero"><div class="grow"><p class="t">ZO PASS</p><p class="small" style="color:#FFE7BF">30 chat minutes · 3 Tarot · full Kundli</p></div><div style="text-align:right"><p class="p">${rupee(P)}</p><span class="small">/30 days</span></div></div>
-    ${on ? `<div class="card col zm-active"><div class="row"><span class="tag g">ACTIVE</span><p class="h2 grow" style="font-size:15px">Valid till ${esc(fmtD(w.pass_until))}</p></div><div class="kv"><span>Chat minutes left</span><span>${esc(w.pass_minutes)}</span></div><div class="kv"><span>Tarot readings left</span><span>${esc(w.pass_tarot)}</span></div><p class="small">Extending adds 30 days from ${esc(fmtD(w.pass_until))}, plus 30 minutes and 3 Tarot.</p></div>` : ''}
+    <div class="zp zm-passhero"><div class="grow"><p class="t">ZO PASS</p><p class="small" style="color:#FFE7BF">${PASS_MIN} chat minutes · ${PASS_TAROT} Tarot · full Kundli</p></div><div style="text-align:right"><p class="p">${rupee(P)}</p><span class="small">/30 days</span></div></div>
+    ${on ? `<div class="card col zm-active"><div class="row"><span class="tag g">ACTIVE</span><p class="h2 grow" style="font-size:15px">Valid till ${esc(fmtD(w.pass_until))}</p></div><div class="kv"><span>Chat minutes left</span><span>${esc(w.pass_minutes)}</span></div><div class="kv"><span>Tarot readings left</span><span>${esc(w.pass_tarot)}</span></div><p class="small">Extending adds 30 days from ${esc(fmtD(w.pass_until))}, plus ${PASS_MIN} minutes and ${PASS_TAROT} Tarot.</p></div>` : ''}
+    <div class="card col zm-save"><p class="small gold">THE MATH</p>
+      <div class="kv"><span>${PASS_MIN} chat minutes<br><small class="mut">at ${esc(rateRangeTxt())} from wallet</small></span><span>${esc(range(chatLo, chatHi))}</span></div>
+      <div class="kv"><span>${PASS_TAROT} Tarot readings<br><small class="mut">at ${esc(rupee(T))} each</small></span><span>${esc(inr(tarotV))}</span></div>
+      <div class="kv"><span>Full Kundli: dasha timeline, dosh remedies</span><span>Included</span></div>
+      <div class="kv zm-savetot"><span>Value from wallet</span><span><s>${esc(range(valLo, valHi))}</s></span></div>
+      <div class="kv zm-savepay"><span>Zo Pass</span><span>${esc(rupee(P))}</span></div>
+      <p class="zm-saveline">Save ${esc(range(Math.max(0, valLo - P), Math.max(0, valHi - P)))} when you use it all · minutes work with every astrologer</p></div>
     <div class="card zm-cmp"><div class="zm-cr zm-ch"><span></span><span>Free</span><span class="gold">Zo Pass</span></div>${rows.map(([k, a, b]) => `<div class="zm-cr"><span>${esc(k)}</span><span>${esc(a)}</span><span>${esc(b)}</span></div>`).join('')}</div>
-    <button class="btn" id="buy">${on ? `Extend · ${rupee(P)} for 30 days` : `Get Zo Pass · ${rupee(P)}`}</button>
-    <p class="small" style="text-align:center">One-time payment, GST included. No auto-renew, no hidden debits. Test mode: no real money moves.</p></div>`);
+    <p class="small" style="text-align:center">One-time payment, GST included. No auto-renew, no hidden debits. Test mode: no real money moves.</p></div>
+  <div class="zm-passcta"><button class="btn" id="buy">${cta}</button><p class="small" style="text-align:center">${on ? `Till ${esc(fmtD(new Date(new Date(w.pass_until).getTime() + 30 * 864e5).toISOString()))} after extending` : `${PASS_MIN} min + ${PASS_TAROT} Tarot for 30 days · no auto-renew`}</p></div>`);
   $('#buy', v).onclick = () => Z.payFlow('pass', P, () => Z.routes.pass());
 };
 })();
