@@ -340,9 +340,9 @@ const r2 = n => '₹' + Number(n).toLocaleString('en-IN', { minimumFractionDigit
 const invoiceInner = i => `<div class="kv"><span>Invoice no.</span><span>${esc(i.no)}</span></div><div class="kv"><span>Date</span><span>${esc(i.date)}</span></div><div class="kv"><span>Billed to</span><span style="text-align:right">${esc(i.name)}<br>${esc(i.phone)}</span></div><div class="kv"><span>Item</span><span style="text-align:right">${esc(i.item)}</span></div><div class="kv"><span>Taxable value</span><span>${esc(r2(i.base))}</span></div><div class="kv"><span>CGST 9%</span><span>${esc(r2(i.cgst))}</span></div><div class="kv"><span>SGST 9%</span><span>${esc(r2(i.sgst))}</span></div><div class="kv"><span><b>Total (GST incl.)</b></span><span><b>${esc(r2(i.total))}</b></span></div><p class="small" style="margin-top:8px">Test mode receipt. No real money was charged.</p>`;
 function invoiceHTML(i) {
   const row = (k, val, b) => `<tr><td>${b ? '<b>' + k + '</b>' : k}</td><td class="r">${b ? '<b>' + val + '</b>' : val}</td></tr>`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Invoice ${esc(i.no)} · Zo Astro</title>
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Invoice ${esc(i.no)} · Astro</title>
 <style>body{font:14px/1.5 system-ui,sans-serif;color:#1A0A2E;max-width:640px;margin:24px auto;padding:0 16px}h1{margin:0;color:#6E22B0;font-size:24px}.m{color:#666;font-size:12px}table{width:100%;border-collapse:collapse;margin-top:16px}td{padding:8px 0;border-bottom:1px solid #ddd;vertical-align:top}.r{text-align:right}.t{border:2px dashed #C13BFF;padding:8px 12px;border-radius:8px;margin-top:16px;color:#6E22B0;font-weight:600}button{margin-top:16px;padding:10px 18px;border-radius:8px;border:0;background:#6E22B0;color:#fff;font-weight:700;cursor:pointer}@media print{button{display:none}}</style></head><body>
-<h1>Zo Astro</h1><p class="m">Demo app · Tax invoice (test mode)</p>
+<h1>Astro</h1><p class="m">Demo app · Tax invoice (test mode)</p>
 <table>${row('Invoice no.', esc(i.no))}${row('Date', esc(i.date))}${row('Billed to', esc(i.name) + '<br>' + esc(i.phone))}${row('Item', esc(i.item))}${row('Taxable value', esc(r2(i.base)))}${row('CGST @ 9%', esc(r2(i.cgst)))}${row('SGST @ 9%', esc(r2(i.sgst)))}${row('Total (GST inclusive)', esc(r2(i.total)), true)}${i.pay ? row('Payment ID', esc(i.pay)) : ''}${row('Transaction ID', esc(i.txn))}</table>
 <p class="t">TEST MODE: no real money was charged. This document is a demo receipt, not a valid tax invoice.</p>
 <button onclick="window.print()">Print or save as PDF</button></body></html>`;
@@ -353,7 +353,7 @@ function downloadInvoice(i) {
   try { w = window.open('', '_blank'); } catch {}
   if (w && w.document) { w.document.open(); w.document.write(html); w.document.close(); return; }
   const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
-  const a = document.createElement('a'); a.href = url; a.download = `zo-astro-invoice-${i.no}.html`; document.body.appendChild(a); a.click(); a.remove();
+  const a = document.createElement('a'); a.href = url; a.download = `astro-invoice-${i.no}.html`; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000); toast('Invoice downloaded');
 }
 
@@ -410,7 +410,7 @@ Z.payFlow = async function payFlow(purpose, amount, after) {
   const amt = order.amount || amount;
   const label = purpose === 'pass' ? (passOn() ? 'Extend Zo Pass · +30 days' : 'Zo Pass · 30 days') : 'Wallet recharge';
   const sh = openSheet(`<div class="row"><p class="h2 grow">Pay ${rupee(amt)}</p><span class="tag r">TEST MODE</span></div>
-    <p class="mut">${esc(label)} · Zo Astro</p>
+    <p class="mut">${esc(label)} · Astro</p>
     <div class="testpay">This is a test checkout. No money is taken. Pick an outcome to see how the app handles it.</div>
     <div class="upi" role="radiogroup" aria-label="Pay with">${['PhonePe', 'Google Pay', 'Paytm', 'Other UPI app'].map(u => `<label><input type="radio" name="upi"><span class="grow">${u}</span></label>`).join('')}</div>
     ${purpose === 'pass' ? `<p class="small">One-time payment for 30 days. Auto-renew is off.${passOn() ? ` Your pass will run till ${esc(fmtD(new Date(new Date(S.wallet.pass_until).getTime() + 30 * 864e5).toISOString()))}.` : ''}</p>` : '<p class="small">Amount includes 18% GST.</p>'}
@@ -489,7 +489,7 @@ function pendingView(ctx) {
 function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
 function razorpay(order, after) {
   const rz = new window.Razorpay({
-    key: order.key_id, order_id: order.order_id, amount: order.amount * 100, currency: 'INR', name: 'Zo Astro',
+    key: order.key_id, order_id: order.order_id, amount: order.amount * 100, currency: 'INR', name: 'Astro',
     description: order.purpose === 'pass' ? 'Zo Pass · 30 days' : 'Wallet recharge', theme: { color: '#6E22B0' },
     prefill: { contact: S.profile?.phone ? '+91' + S.profile.phone : undefined },
     handler: async (resp) => {

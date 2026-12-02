@@ -181,10 +181,11 @@ R.home = async () => {
   const quick = quickQuestions(4);
   const online = [...S.astros].sort((x, y) => isBusy(x) - isBusy(y));
   const passPrice = Number(S.meta.pricing?.pass) || 199;
-  const v = setView(`<header class="top dhead"><div class="dglyph" aria-hidden="true">${GLYPH[moon]}</div><div class="grow"><p class="dhi">Namaste ${esc(firstName())}</p><p class="dsub">${esc(RASHI[moon])} rashi · ${esc(today)}</p></div>
+  const v = setView(`<header class="top dhead"><div class="dglyph" aria-hidden="true">${GLYPH[moon]}</div><div class="grow"><p class="dhi">Namaste ${esc(firstName())}</p><p class="dsub">${c.rashi ? esc(RASHI[moon]) + ' rashi · ' : ''}${esc(today)}</p></div>
       ${walletPill()}<a class="ibtn dbell" href="#/notifications" aria-label="Notifications${S.unread ? `, ${S.unread} unread` : ''}">${IC.bell}<i class="ddot" id="dbdot" ${S.unread ? '' : 'hidden'}></i></a></header>
   <div class="scroll">
     ${S.live && S.astroMap[S.live.astrologer_id] ? `<a class="card row dlive" href="#/chat/${esc(S.live.astrologer_id)}">${av(S.astroMap[S.live.astrologer_id], 'sm')}<div class="grow"><p class="h2">Chat in progress</p><p class="small">Tap to return to ${esc(S.astroMap[S.live.astrologer_id].first_name)}</p></div><span class="btn3">Open</span></a>` : ''}
+    ${p.chart ? '' : '<a class="card row" href="#/onboard"><div class="grow"><p class="h2">Add your birth details</p><p class="small">Get your Kundli and personal answers from astrologers.</p></div><span class="gold">›</span></a>'}
     <div id="dhero"></div>
     <div><p class="sec">Aaj kya poochna hai?</p><div class="dchips">${quick.map((x, i) => `<button class="dchip" data-qq="${i}"><span class="small gold">${esc(x.area)}</span>${esc(x.q)}</button>`).join('')}</div></div>
     <a class="zcard" href="#/horoscope/${moon}"><div class="gly">${GLYPH[moon]}</div><div class="grow"><p class="small" style="color:#E9DDFF">${esc(RASHI[moon])} · ${esc(RASHI_EN[moon])}</p><p class="h2">Today's horoscope</p><p class="small" id="hL" style="color:#E9DDFF">Loading…</p></div></a>
@@ -333,8 +334,8 @@ R.horoscope = async (arg) => {
   async function share() {
     if (!cur) return;
     const { h, sign: s, period: p } = cur;
-    const text = `${RASHI[s]} (${RASHI_EN[s]}) horoscope · ${PERIODS.find(x => x[0] === p)[1]}\n${h.text}\nLucky colour: ${h.lucky_color} · Lucky number: ${h.lucky_number} · Lucky time: ${h.lucky_time}\n— Zo Astro`;
-    if (navigator.share) { try { await navigator.share({ title: 'Zo Astro horoscope', text }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+    const text = `${RASHI[s]} (${RASHI_EN[s]}) horoscope · ${PERIODS.find(x => x[0] === p)[1]}\n${h.text}\nLucky colour: ${h.lucky_color} · Lucky number: ${h.lucky_number} · Lucky time: ${h.lucky_time}\n— Astro`;
+    if (navigator.share) { try { await navigator.share({ title: 'Astro horoscope', text }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
     toast((await copyText(text)) ? 'Horoscope copied. Paste it anywhere to share.' : 'Could not share on this device');
   }
   $('#dshare', v).onclick = share;

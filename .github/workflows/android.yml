@@ -83,14 +83,14 @@ jobs:
 
       - name: Collect APK
         run: |
-          cp android/app/build/outputs/apk/release/app-release.apk zo-astro.apk
-          ls -l zo-astro.apk
+          cp android/app/build/outputs/apk/release/app-release.apk astro.apk
+          ls -l astro.apk
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: zo-astro-apk
-          path: zo-astro.apk
+          name: astro-apk
+          path: astro.apk
           if-no-files-found: error
 
       - name: Move latest-apk tag to this commit
@@ -102,10 +102,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-apk
-          name: Zo Astro APK (latest)
+          name: Astro APK (latest)
           body: |
             Latest Android build from `${{ github.sha }}` (run #${{ github.run_number }}).
-            Download `zo-astro.apk` and sideload it (allow "Install unknown apps").
-          files: zo-astro.apk
+            Download `astro.apk` and sideload it (allow "Install unknown apps").
+          files: astro.apk
           prerelease: false
           make_latest: true

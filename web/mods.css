@@ -242,3 +242,5 @@
 .dfilters,#signs{flex-shrink:0}
 .dfilters .chip,#signs .chip{flex-shrink:0}
 .zm-wrap{overflow-wrap:anywhere}
+/* ---- onboard: skip ---- */
+.ob-skip{align-self:center;margin-top:4px}

@@ -1,6 +1,6 @@
 {
-  "name": "Zo Astro",
-  "short_name": "Zo Astro",
+  "name": "Astro",
+  "short_name": "Astro",
   "description": "AI astrologers, Kundli, horoscope and Tarot",
   "start_url": "./#/home",
   "scope": "./",

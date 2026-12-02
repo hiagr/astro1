@@ -1,4 +1,4 @@
-/* Zo Astro web client. Vanilla JS, hash router, Supabase for auth + reads, astro-api edge function for every write. */
+/* Astro web client. Vanilla JS, hash router, Supabase for auth + reads, astro-api edge function for every write. */
 (() => {
 'use strict';
 const CFG = window.ZO_CONFIG;
@@ -18,7 +18,7 @@ const ERR = {
   otp_not_requested: 'Request an OTP first.', astrologer_busy: 'This astrologer is in another chat right now.', unknown_action: 'This feature is not available yet. Please update the app.', empty_message: 'Type a message first.', name_required: 'Enter your name.', dob_invalid: 'Enter a valid date of birth.',
   tob_required: 'Enter your birth time, or tick "I don\'t know my birth time".', place_required: 'Enter your birth place.',
   need_recharge: 'Not enough balance.', not_signed_in: 'Please sign in again.', profile_required: 'Add your birth details first.',
-  too_young: 'You need to be at least 13 to use Zo Astro.', invalid_picks: 'Pick 3 different cards.', invalid_amount: 'Enter an amount between ₹50 and ₹10,000.',
+  too_young: 'You need to be at least 13 to use Astro.', invalid_picks: 'Pick 3 different cards.', invalid_amount: 'Enter an amount between ₹50 and ₹10,000.',
   network: 'No connection. Check your internet and retry.', server_error: 'Something went wrong on our side. Please retry.',
 };
 
@@ -50,6 +50,7 @@ async function api(action, payload = {}) {
     r = await fetch(FN, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: CFG.supabaseKey, Authorization: 'Bearer ' + (session?.access_token || CFG.supabaseKey) }, body: JSON.stringify({ action, ...payload }) });
   } catch { const e = new Error('network'); e.code = 'network'; throw e; }
   let j = {}; try { j = await r.json(); } catch {}
+  if (!r.ok && j.error === 'profile_required') { closeSheet(); needBirth('chat'); }
   if (!r.ok) { const e = new Error(j.error || 'server_error'); e.code = j.error || 'server_error'; e.data = j; e.status = r.status; if (r.status === 401 && action !== 'otp.verify') { await sb.auth.signOut(); go('#/login'); } throw e; }
   return j;
 }
@@ -80,6 +81,16 @@ async function refreshWallet() {
 }
 const passOn = () => S.wallet?.pass_until && new Date(S.wallet.pass_until) > new Date();
 
+// ---------- birth details: skip and ask later ----------
+const NEEDS_CHART = ['kundli', 'first', 'reading'];
+const birthSkipped = () => { try { return localStorage.getItem('zo-birth-skipped') === '1'; } catch { return false; } };
+function skipBirth() { try { localStorage.setItem('zo-birth-skipped', '1'); } catch {} go('#/home'); }
+function needBirth(why) {
+  if (!birthSkipped()) return go('#/onboard');
+  const what = why === 'kundli' ? 'your Kundli' : why === 'chat' ? 'chatting with an astrologer' : 'this';
+  setView(`${topbar('Birth details needed')}<div class="scroll"><div class="card col" style="text-align:center;gap:12px"><p class="h2">Add your birth details</p><p class="mut">You need these for ${esc(what)}. Astrologers read your Kundli to answer you. It takes 30 seconds.</p><a class="btn" href="#/onboard">Add birth details</a><a class="btn2" href="#/home">Not now</a></div></div>`);
+}
+
 // ---------- router ----------
 const routes = {};
 function go(h) { if (location.hash === h) render(); else location.hash = h; }
@@ -92,7 +103,10 @@ async function render() {
   if (session && !S.profile && name !== 'login') {
     try { await Promise.all([loadMe(), loadAstros()]); } catch (e) { return renderFatal(e); }
   }
-  if (session && S.profile && !S.profile.chart && !['onboard', 'login'].includes(name)) return go('#/onboard');
+  // Birth details can be skipped; they are asked for again before anything that needs a Kundli.
+  if (session && S.profile && !S.profile.chart && !['onboard', 'login'].includes(name)) {
+    if (!birthSkipped() || NEEDS_CHART.includes(name)) return needBirth(NEEDS_CHART.includes(name) ? name : '');
+  }
   S.route = name;
   const tabbed = ['home', 'chats', 'kundli', 'tarot', 'profile'].includes(name);
   $('#tabs').hidden = !tabbed;
@@ -135,7 +149,7 @@ routes.login = async () => {
   if (session) return go('#/home');
   let phone = '';
   const v = setView(`<div class="scroll">
-    <div class="hero"><img class="logo" src="img/icon-192.png" alt=""><div class="ttl">ZO ASTRO</div><p class="mut">Talk to AI astrologers. Kundli, daily horoscope and Tarot.</p></div>
+    <div class="hero"><img class="logo" src="img/icon-192.png" alt=""><div class="ttl">ASTRO</div><p class="mut">Talk to AI astrologers. Kundli, daily horoscope and Tarot.</p></div>
     <div id="step"></div>
     <p class="small" style="text-align:center">Demo build. Payments run in test mode and never move real money.</p></div>`);
   const step = $('#step', v);
@@ -220,7 +234,7 @@ const pricingLine = a => !S.wallet?.trial_used ? `<span class="tag g">First chat
 routes.home = async () => {
   const c = S.profile.chart, first = (S.profile.name || '').split(' ')[0];
   const sug = suggestedAstro();
-  const v = setView(`<header class="top"><div class="brand"><img src="img/icon-192.png" alt=""><span>ZO ASTRO</span></div>${walletPill()}</header>
+  const v = setView(`<header class="top"><div class="brand"><img src="img/icon-192.png" alt=""><span>ASTRO</span></div>${walletPill()}</header>
   <div class="scroll">
     ${S.live ? `<a class="card row" href="#/chat/${esc(S.live.astrologer_id)}" style="border-color:var(--orange)">${avatar(S.live.astrologer_id, 'sm')}<div class="grow"><p class="h2">Chat in progress</p><p class="small">Tap to return to ${esc(S.astroMap[S.live.astrologer_id]?.first_name)}</p></div><span class="btn3">Open</span></a>` : ''}
     <a class="zcard" href="#/horoscope/${c.moonS}"><div class="gly">${GLYPH[c.moonS]}</div><div class="grow"><p class="small" style="color:#E9DDFF">Namaste ${esc(first)} · ${esc(RASHI[c.moonS])} rashi</p><p class="h2" id="hT">Today's horoscope</p><p class="small" id="hL" style="color:#E9DDFF">Loading…</p></div></a>
@@ -428,7 +442,7 @@ async function payFlow(purpose, amount, after) {
   if (order.provider === 'razorpay') { await loadScript('https://checkout.razorpay.com/v1/checkout.js').catch(() => {}); if (window.Razorpay) return razorpay(order, after); }
   const label = purpose === 'pass' ? 'Zo Pass · 30 days' : 'Wallet recharge';
   const sh = openSheet(`<div class="row"><p class="h2 grow">Pay ${rupee(amount)}</p><span class="tag r">TEST MODE</span></div>
-    <p class="mut">${esc(label)} · Zo Astro</p>
+    <p class="mut">${esc(label)} · Astro</p>
     <div class="testpay">This is a test checkout. No money is taken. Pick an outcome to see how the app handles it.</div>
     <div class="upi">${['PhonePe', 'Google Pay', 'Paytm', 'Other UPI app'].map((u, i) => `<label><input type="radio" name="upi" ${i === 0 ? 'checked' : ''}><span class="grow">${u}</span></label>`).join('')}</div>
     ${purpose === 'pass' ? '<p class="small">One-time payment for 30 days. Auto-renew is off. We will remind you before it ends.</p>' : ''}
@@ -458,7 +472,7 @@ async function payFlow(purpose, amount, after) {
 function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
 function razorpay(order, after) {
   const rz = new window.Razorpay({
-    key: order.key_id, order_id: order.order_id, amount: order.amount * 100, currency: 'INR', name: 'Zo Astro',
+    key: order.key_id, order_id: order.order_id, amount: order.amount * 100, currency: 'INR', name: 'Astro',
     description: order.purpose === 'pass' ? 'Zo Pass · 30 days' : 'Wallet recharge', theme: { color: '#6E22B0' },
     prefill: { contact: S.profile?.phone ? '+91' + S.profile.phone : undefined },
     handler: async (resp) => { try { const r = await api('pay.confirm', { payment_id: order.payment_id, ...resp }); await refreshWallet(); toast(r.status === 'paid' ? 'Payment successful' : 'Payment failed'); } catch (e) { toast(errText(e)); } after ? after() : render(); },
@@ -572,7 +586,7 @@ routes.profile = async () => {
     <div class="card col"><label class="chk"><input type="checkbox" id="ft" ${p.fast_timers ? 'checked' : ''}> Fast demo timers</label><p class="small">For demos: 30 second free trial and 30 second billing minutes on new chats. Off for real users.</p></div>
     <div class="card"><div class="kv"><span>AI replies</span><span class="${S.meta.ai ? 'ok' : 'gold'}">${S.meta.ai ? 'Live (Claude)' : 'Offline replies'}</span></div><div class="kv"><span>Payments</span><span class="gold">${S.meta.payments === 'razorpay_test' ? 'Razorpay test mode' : 'Built-in test mode'}</span></div><div class="kv"><span>Login</span><span class="gold">Phone OTP (demo, no SMS)</span></div></div>
     <button class="btn2" id="out">Log out</button>
-    <p class="small" style="text-align:center">Zo Astro demo · AI astrologers give guidance, not professional advice. Tele-MANAS helpline 14416.</p></div>`);
+    <p class="small" style="text-align:center">Astro demo · AI astrologers give guidance, not professional advice. Tele-MANAS helpline 14416.</p></div>`);
   $('#ft', v).onchange = async e => { try { const r = await api('settings.save', { fast_timers: e.target.checked }); S.profile = r.profile; toast(e.target.checked ? 'Fast timers on for new chats' : 'Fast timers off'); } catch (er) { toast(errText(er)); } };
   $('#out', v).onclick = async () => { await sb.auth.signOut(); Object.assign(S, { profile: null, wallet: null, live: null }); go('#/login'); };
 };
@@ -585,6 +599,6 @@ sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { S.profile = null;
 // and can add ERR messages. First render waits until every module script has loaded.
 window.ZO = { CFG, sb, FN, S, routes, ERR, RASHI, RASHI_EN, GLYPH, INTERESTS, CITIES, ICON,
   $, esc, rupee, mmss, fmtD, fmtT, fmtDT, avatar, toast, clearTimers, every, api, errText, loadMe, loadAstros, refreshWallet, passOn,
-  go, render, renderFatal, setView, topbar, walletPill, openSheet, closeSheet, ask, suggestedAstro, pricingLine, rechargeSheet, payFlow, chartSVG, loadScript };
+  go, render, renderFatal, skipBirth, birthSkipped, needBirth, setView, topbar, walletPill, openSheet, closeSheet, ask, suggestedAstro, pricingLine, rechargeSheet, payFlow, chartSVG, loadScript };
 if (document.readyState === 'complete') render(); else window.addEventListener('load', render, { once: true });
 })();

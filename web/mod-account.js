@@ -108,9 +108,9 @@ Z.routes.profile = async () => {
       <button class="za-li" id="priv"><span class="za-lic">🔒</span><span class="grow">Privacy policy</span>${chev}</button>
     </div>
     <button class="btn2" id="out">Log out</button>
-    <p class="small" style="text-align:center">Zo Astro v${APP_VERSION} · demo build<br>AI astrologers give guidance, not professional advice. Tele-MANAS helpline 14416.</p></div>`);
+    <p class="small" style="text-align:center">Astro v${APP_VERSION} · demo build<br>AI astrologers give guidance, not professional advice. Tele-MANAS helpline 14416.</p></div>`);
   $('#out', v).onclick = async () => { if (await Z.ask('Log out?', 'You can log back in with your mobile number anytime.', 'Log out', 'Cancel')) signOut(); };
-  $('#terms', v).onclick = () => legal('Terms of use', ['Zo Astro is a demo app. Astrologers in the app are AI and give guidance for entertainment and reflection, not medical, legal or financial advice.', 'Payments run in test mode and never move real money. Wallet balance has no cash value and cannot be withdrawn.', 'Zo Pass is a one-time 30-day purchase. It never renews automatically.', 'You must be 13 or older to use the app.']);
+  $('#terms', v).onclick = () => legal('Terms of use', ['Astro is a demo app. Astrologers in the app are AI and give guidance for entertainment and reflection, not medical, legal or financial advice.', 'Payments run in test mode and never move real money. Wallet balance has no cash value and cannot be withdrawn.', 'Zo Pass is a one-time 30-day purchase. It never renews automatically.', 'You must be 13 or older to use the app.']);
   $('#priv', v).onclick = () => legal('Privacy policy', ['We store your phone number, birth details, chats and transactions to run the app.', 'We never sell your data. Chats are used only to reply to you.', 'You can clear chat history or delete your account from Settings. Deleted accounts are removed after a 7-day grace period.']);
   meX(true).then(m => { const b = $('#unr', v); if (b && m?.unread > 0) { b.textContent = m.unread > 99 ? '99+' : m.unread; b.hidden = false; } });
 };
@@ -181,7 +181,7 @@ Z.routes.settings = async () => {
       <button class="za-li" id="out"><span class="za-lic">⎋</span><span class="grow">Log out</span>${chev}</button>
       <button class="za-li bad" id="del"><span class="za-lic">✕</span><span class="grow">Delete account</span>${chev}</button>
     </div>
-    <p class="small" style="text-align:center">Zo Astro v${APP_VERSION}</p></div>`);
+    <p class="small" style="text-align:center">Astro v${APP_VERSION}</p></div>`);
   const save = async (patch, revert, msg) => {
     try { const r = await api('settings.save', patch); if (r?.profile) S.profile = { ...S.profile, ...r.profile }; else Object.assign(S.profile, patch); if (msg) toast(msg); }
     catch (e) { revert(); toast(e.code === 'unknown_action' ? 'This setting can\'t be saved yet.' : errText(e)); }
@@ -242,7 +242,7 @@ Z.routes.help = async () => {
     const box = $('#tk', v); if (!box) return;
     try {
       const { tickets = [] } = await api('ticket.list');
-      box.innerHTML = tickets.length ? tickets.map(t => { const [l, c] = TSTATUS[t.status] || [t.status || 'Open', '']; return `<div class="card col"><div class="row"><p class="h2 grow" style="font-size:15px">${esc(t.type)}</p><span class="tag ${c}">${esc(l)}</span></div><p class="small">${esc(fmtDT(t.created_at))} · #${esc(String(t.id).slice(0, 8).toUpperCase())}</p><p class="mut">${esc(t.description)}</p>${t.reply ? `<div class="za-reply"><p class="small gold">Zo Astro support</p><p>${esc(t.reply)}</p></div>` : ''}</div>`; }).join('') : '<p class="small">No tickets yet.</p>';
+      box.innerHTML = tickets.length ? tickets.map(t => { const [l, c] = TSTATUS[t.status] || [t.status || 'Open', '']; return `<div class="card col"><div class="row"><p class="h2 grow" style="font-size:15px">${esc(t.type)}</p><span class="tag ${c}">${esc(l)}</span></div><p class="small">${esc(fmtDT(t.created_at))} · #${esc(String(t.id).slice(0, 8).toUpperCase())}</p><p class="mut">${esc(t.description)}</p>${t.reply ? `<div class="za-reply"><p class="small gold">Astro support</p><p>${esc(t.reply)}</p></div>` : ''}</div>`; }).join('') : '<p class="small">No tickets yet.</p>';
     } catch (e) { box.innerHTML = `<p class="small">${e.code === 'unknown_action' ? 'Ticket history is not available yet.' : esc(errText(e))}</p>`; }
   };
   $('#sub', v).onclick = async () => {

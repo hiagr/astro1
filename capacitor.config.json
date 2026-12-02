@@ -1,6 +1,6 @@
 {
   "appId": "app.zoastro.demo",
-  "appName": "Zo Astro",
+  "appName": "Astro",
   "webDir": "web",
   "server": {
     "androidScheme": "https"

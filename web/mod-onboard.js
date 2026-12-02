@@ -11,7 +11,7 @@ const APP_VERSION = (Z.CFG && Z.CFG.appVersion) || '1.0.0';
 const STORE_URL = 'https://play.google.com/store/apps/details?id=app.zoastro.demo';
 
 Object.assign(Z.ERR, {
-  too_young: 'Zo Astro is for people aged 13 and above.',
+  too_young: 'Astro is for people aged 13 and above.',
   gender_required: 'Select your gender.',
   rate_limited: 'Too many attempts. Please wait a bit and try again.',
 });
@@ -124,7 +124,7 @@ function showGate(kind, conf, ver) {
   if (!g) { g = document.createElement('div'); g.id = 'zoGate'; g.className = 'ob-gate'; app.appendChild(g); }
   if (kind === 'update') {
     g.innerHTML = `<div class="ob-gate-in"><div class="ob-gate-ic">⬆</div><p class="h1">Update required</p>
-      <p class="mut">This version of Zo Astro (${esc(ver)}) is no longer supported. Please update to version ${esc(conf.latest_version || conf.min_version)} to keep chatting with your astrologers.</p>
+      <p class="mut">This version of Astro (${esc(ver)}) is no longer supported. Please update to version ${esc(conf.latest_version || conf.min_version)} to keep chatting with your astrologers.</p>
       <a class="btn" href="${esc(STORE_URL)}" target="_blank" rel="noopener">Update now</a>
       <p class="small">Your wallet balance and chats are safe.</p></div>`;
   } else {
@@ -132,7 +132,7 @@ function showGate(kind, conf, ver) {
     const until = m.until ? new Date(m.until) : null;
     const when = until && !isNaN(until) ? until.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
     g.innerHTML = `<div class="ob-gate-in"><div class="ob-gate-ic">☾</div><p class="h1">We'll be right back</p>
-      <p class="mut">${esc(m.message || 'Zo Astro is under scheduled maintenance. Running chats are paused and you will not be charged.')}</p>
+      <p class="mut">${esc(m.message || 'Astro is under scheduled maintenance. Running chats are paused and you will not be charged.')}</p>
       ${when ? `<div class="card ob-until"><span class="small">Back by</span><b class="gold">${esc(when)}</b></div>` : ''}
       <button class="btn2" id="gateRetry">Try again</button></div>`;
     $('#gateRetry', g).onclick = async () => {
@@ -148,7 +148,7 @@ function showGate(kind, conf, ver) {
 function splash() {
   const app = $('#app'); if (!app) return;
   const el = document.createElement('div'); el.id = 'zoSplash'; el.className = 'ob-splash';
-  el.innerHTML = `<img class="ob-logo" src="img/icon-192.png" alt=""><div class="ob-ttl">ZO ASTRO</div><p class="ob-tag">${esc(TAG[getLang()] || TAG.hinglish)}</p><div class="ob-stars" aria-hidden="true"></div>`;
+  el.innerHTML = `<img class="ob-logo" src="img/icon-192.png" alt=""><div class="ob-ttl">ASTRO</div><p class="ob-tag">${esc(TAG[getLang()] || TAG.hinglish)}</p><div class="ob-stars" aria-hidden="true"></div>`;
   app.appendChild(el);
   const t0 = Date.now();
   let ver = APP_VERSION;
@@ -172,7 +172,7 @@ Z.routes.login = async (arg) => {
   if (await session()) return Z.go('#/home');
   if (arg === 'language' || !langChosen()) return languageScreen();
   const v = Z.setView(`<div class="scroll">
-    <div class="hero ob-hero"><img class="logo" src="img/icon-192.png" alt=""><div class="ttl">ZO ASTRO</div><p class="mut">Talk to AI astrologers. Kundli, daily horoscope and Tarot.</p></div>
+    <div class="hero ob-hero"><img class="logo" src="img/icon-192.png" alt=""><div class="ttl">ASTRO</div><p class="mut">Talk to AI astrologers. Kundli, daily horoscope and Tarot.</p></div>
     <div id="step"></div>
     <p class="small" style="text-align:center">Demo build. Payments run in test mode and never move real money.</p></div>`);
   const step = $('#step', v);
@@ -190,7 +190,7 @@ Z.routes.login = async (arg) => {
     ph.oninput();
     if (err) showErr(err);
     ph.focus();
-    $('#tos', step).onclick = $('#pp', step).onclick = () => { Z.openSheet(`<p class="h2">Terms and privacy (demo)</p><p class="mut">Zo Astro is a demo app. AI astrologers give guidance and entertainment, not medical, legal or financial advice. Payments run in test mode only. We store your phone number and birth details to make your Kundli; you can delete your account any time from Settings.</p><button class="btn2" data-close>Close</button>`); };
+    $('#tos', step).onclick = $('#pp', step).onclick = () => { Z.openSheet(`<p class="h2">Terms and privacy (demo)</p><p class="mut">Astro is a demo app. AI astrologers give guidance and entertainment, not medical, legal or financial advice. Payments run in test mode only. We store your phone number and birth details to make your Kundli; you can delete your account any time from Settings.</p><button class="btn2" data-close>Close</button>`); };
     $('#lg', step).onclick = () => Z.go('#/login/language');
     const submit = async () => {
       phone = ph.value.replace(/\D/g, '');
@@ -311,7 +311,9 @@ Z.routes.onboard = async (mode) => {
     <div class="fld ob-ac" data-f="pob"><label for="pob">Place of birth</label><input id="pob" class="inp" autocomplete="off" placeholder="City, e.g. Lucknow" value="${esc(d.place || '')}" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="acl"><div class="ob-acl" id="acl" role="listbox" hidden></div><p class="err-t" hidden></p></div>
     ${editing ? `<div class="fld"><label>Life areas (up to 3)</label><div class="wrap" id="ints">${Z.INTERESTS.map(i => `<button type="button" class="chip${(d.interests || []).includes(i) ? ' on' : ''}" data-i="${esc(i)}">${esc(i)}</button>`).join('')}</div></div>` : ''}
     <p class="err-t" id="e" hidden></p>
-    <button class="btn" id="save">${editing ? 'Save and update Kundli' : 'Next'}</button></div>`);
+    <button class="btn" id="save">${editing ? 'Save and update Kundli' : 'Next'}</button>
+    ${editing ? '' : '<button class="link ob-skip" id="skipB" type="button">Skip for now</button><p class="small" style="text-align:center">You can browse the app now. We\'ll ask for these before your Kundli or first chat.</p>'}</div>`);
+  const skipB = $('#skipB', v); if (skipB) skipB.onclick = () => Z.skipBirth();
   const fieldErr = (f, t) => { const box = v.querySelector(`[data-f="${f}"]`); if (!box) return; const e = box.querySelector('.err-t'); e.textContent = t || ''; e.hidden = !t; box.querySelectorAll('.inp').forEach(i => i.classList.toggle('err', !!t)); };
   const clearErrs = () => v.querySelectorAll('[data-f]').forEach(b => fieldErr(b.dataset.f, ''));
   // gender
@@ -324,7 +326,7 @@ Z.routes.onboard = async (mode) => {
   });
   const nm = $('#nm', v), dob = $('#dob', v), tob = $('#tob', v), tu = $('#tu', v), pob = $('#pob', v), acl = $('#acl', v);
   nm.oninput = () => { d.name = nm.value; fieldErr('nm', ''); saveDraft(); };
-  dob.onchange = dob.oninput = () => { d.dob = dob.value; fieldErr('dob', ''); if (dob.value && ageOn(dob.value) < 13 && ageOn(dob.value) >= 0) fieldErr('dob', 'You need to be 13 or older to use Zo Astro.'); saveDraft(); };
+  dob.onchange = dob.oninput = () => { d.dob = dob.value; fieldErr('dob', ''); if (dob.value && ageOn(dob.value) < 13 && ageOn(dob.value) >= 0) fieldErr('dob', 'You need to be 13 or older to use Astro.'); saveDraft(); };
   tob.oninput = () => { d.tob = tob.value; fieldErr('tob', ''); saveDraft(); };
   tu.onchange = () => { d.tob_unknown = tu.checked; tob.disabled = tu.checked; $('#tuh', v).hidden = !tu.checked; if (tu.checked) { tob.value = ''; d.tob = ''; } fieldErr('tob', ''); saveDraft(); };
   // place autocomplete from Z.CITIES; free text allowed
@@ -359,7 +361,7 @@ Z.routes.onboard = async (mode) => {
     if (!d.gender) bad('g', 'Select your gender.');
     if (!dob.value) bad('dob', 'Enter your date of birth.');
     else if (dob.value > today() || dob.value < '1920-01-01') bad('dob', 'Enter a valid date of birth.');
-    else if (ageOn(dob.value) < 13) bad('dob', 'You need to be 13 or older to use Zo Astro.');
+    else if (ageOn(dob.value) < 13) bad('dob', 'You need to be 13 or older to use Astro.');
     if (!tu.checked && !tob.value) bad('tob', 'Enter your birth time, or tick "I don\'t know my birth time".');
     if (!pob.value.trim()) bad('pob', 'Enter your birth place.');
     if (first) { const box = v.querySelector(`[data-f="${first}"]`); box.scrollIntoView({ block: 'center', behavior: 'smooth' }); const i = box.querySelector('input'); if (i && first !== 'g') i.focus({ preventScroll: true }); }
@@ -400,7 +402,9 @@ function areasStep() {
     <div class="wrap ob-chips" id="ints">${Z.INTERESTS.map(i => `<button type="button" class="chip${sel.has(i) ? ' on' : ''}" data-i="${esc(i)}" aria-pressed="${sel.has(i)}">${esc(i)}</button>`).join('')}</div>
     <p class="small" id="cnt"></p>
     <div class="grow"></div>
-    <button class="btn" id="go">Make my Kundli</button></div>`);
+    <button class="btn" id="go">Make my Kundli</button>
+    <button class="link ob-skip" id="skipA" type="button">Skip for now</button></div>`);
+  $('#skipA', v).onclick = () => Z.skipBirth();
   const upd = () => { $('#cnt', v).textContent = `${sel.size} of 3 selected`; $('#go', v).disabled = sel.size < 1; draft.interests = [...sel]; saveDraft(); };
   v.querySelectorAll('[data-i]').forEach(b => b.onclick = () => {
     const i = b.dataset.i;

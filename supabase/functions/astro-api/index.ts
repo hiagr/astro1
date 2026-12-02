@@ -1,4 +1,4 @@
-// Zo Astro API: one edge function, routed by `action`.
+// Astro API: one edge function, routed by `action`.
 // Auth is checked here (verify_jwt is off so the OTP login actions can run before a session exists).
 import { createClient } from "npm:@supabase/supabase-js@2";
 import Anthropic from "npm:@anthropic-ai/sdk";
@@ -128,7 +128,7 @@ function langRule(p: any) {
   return "Reply in natural Hinglish (Hindi in English letters mixed with simple English) unless the user writes in pure English or Hindi script, then match them.";
 }
 function persona(a: any, p: any, preds: string) {
-  return `You are ${a.name}, an AI astrologer in the Zo Astro app. Persona: ${a.voice}.
+  return `You are ${a.name}, an AI astrologer in the Astro app. Persona: ${a.voice}.
 ${langRule(p)} Write like a WhatsApp chat: 2 to 4 short sentences, no lists, no markdown, no emoji.
 Rules:
 1. Answer the exact question first and directly. Never reply with only a greeting or an unrelated question.
@@ -273,7 +273,7 @@ async function autoResolveTickets(uid: string) {
     let reply = "Humne aapka payment check kiya. Aapke wallet aur transactions sahi hain. Agar bank se paisa kata hai aur wallet mein nahi aaya, toh woh 5 se 7 working days mein apne aap wapas aa jayega.";
     if (t.tx_id) {
       const { data: tx } = await admin.from("astro_transactions").select("*").eq("id", t.tx_id).eq("user_id", uid).maybeSingle();
-      if (tx?.direction === "failed") reply = `Humne check kiya: ₹${tx.amount} wala yeh payment fail hua tha aur Zo Astro ne koi paisa nahi liya. Agar bank ne paisa kaata dikh raha hai, toh woh 5 se 7 working days mein apne aap wapas aa jayega.`;
+      if (tx?.direction === "failed") reply = `Humne check kiya: ₹${tx.amount} wala yeh payment fail hua tha aur Astro ne koi paisa nahi liya. Agar bank ne paisa kaata dikh raha hai, toh woh 5 se 7 working days mein apne aap wapas aa jayega.`;
       else if (tx?.direction === "credit") reply = `Humne check kiya: ₹${tx.amount} aapke wallet mein credit ho chuka hai (us waqt balance ₹${tx.balance_after}). Koi paisa atka hua nahi hai.`;
       else if (tx) reply = `Humne check kiya: "${tx.label}" ke liye ₹${tx.amount} sahi tarah se record hua hai. Agar aapko lagta hai yeh galat hai, toh reply mein detail bhejiye.`;
     }
@@ -375,7 +375,7 @@ H["otp.verify"] = async ({ body }) => {
       } else {
         await purgeAccount(uid);
         isNew = true;
-        await notify(uid, "welcome", "Zo Astro mein swagat hai!", "Pehli chat ka free trial aapka intezaar kar raha hai.", "#/home");
+        await notify(uid, "welcome", "Astro mein swagat hai!", "Pehli chat ka free trial aapka intezaar kar raha hai.", "#/home");
       }
     }
   } else {
@@ -384,7 +384,7 @@ H["otp.verify"] = async ({ body }) => {
     uid = data.user!.id; isNew = true;
     await admin.from("astro_profiles").insert({ user_id: uid, phone });
     await admin.from("astro_wallets").insert({ user_id: uid });
-    await notify(uid, "welcome", "Zo Astro mein swagat hai!", "Apni kundli banaiye aur pehli chat ka free trial lijiye.", "#/home");
+    await notify(uid, "welcome", "Astro mein swagat hai!", "Apni kundli banaiye aur pehli chat ka free trial lijiye.", "#/home");
   }
   const anon = createClient(SB_URL, ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data: s, error: se } = await anon.auth.signInWithPassword({ email, password });
@@ -534,7 +534,7 @@ H["reading.first"] = async ({ req }) => {
   let cliffhanger = `Lekin aapki kundli mein ek aur yog bhi hai jo isse bhi bada hai: ${MONTHS[new Date(lateMs).getMonth()]} ${new Date(lateMs).getFullYear()} ke aas paas Shani aapke ${ordN(satH)} house ko activate karega, aur us waqt ek aisa faisla saamne aayega jo agle kai saalon ki disha tay karega. Kya karna hai aur kab, yeh ${match?.first_name || "astrologer"} se chat mein poochiye.`;
   try {
     const raw = await claude(
-      `You write the very first personalised astrology insight in the Zo Astro app, in warm Hinglish. Respond with only a JSON object with keys "text" (2 sentences, must mention the exact dates given) and "cliffhanger" (2 sentences teasing a bigger upcoming yog without revealing it, ending by inviting the user to ask ${match?.first_name || "the astrologer"} in chat). No fear, no paid remedies, no markdown.`,
+      `You write the very first personalised astrology insight in the Astro app, in warm Hinglish. Respond with only a JSON object with keys "text" (2 sentences, must mention the exact dates given) and "cliffhanger" (2 sentences teasing a bigger upcoming yog without revealing it, ending by inviting the user to ask ${match?.first_name || "the astrologer"} in chat). No fear, no paid remedies, no markdown.`,
       [{ role: "user", content: `${brief(p, "")}\nArea: ${area}. Window: ${fmtD(from)} to ${fmtD(to)}. Reason: ${reason}` }], 500);
     const j = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
     if (typeof j.text === "string" && j.text.length > 20) text = j.text.slice(0, 600);
@@ -869,7 +869,7 @@ H["tarot.draw"] = async ({ req, body }) => {
   let live = true;
   try {
     reading = await claude(
-      `You are Tarot Rhea, a casual, friendly young tarot reader in the Zo Astro app who talks like a close friend in Hinglish. Give a 3-card Past/Present/Future reading. Write 3 short paragraphs, one per card, starting with the card name and position, then one closing line of advice. No markdown, no emoji, no fear-selling, no paid remedies, no predictions of death or illness.`,
+      `You are Tarot Rhea, a casual, friendly young tarot reader in the Astro app who talks like a close friend in Hinglish. Give a 3-card Past/Present/Future reading. Write 3 short paragraphs, one per card, starting with the card name and position, then one closing line of advice. No markdown, no emoji, no fear-selling, no paid remedies, no predictions of death or illness.`,
       [{ role: "user", content: `Name: ${profile?.name || "friend"}. Topic: ${topic}. Question: ${question || "(no specific question)"}. Cards: ${cards.map(c => `${c.position}: ${c.name}${c.reversed ? " (reversed)" : ""}`).join("; ")}.` }],
       900,
     );
@@ -909,7 +909,7 @@ H["tarot.ask"] = async ({ req, body }) => {
     msgs.push({ role: "user", content: text });
     while (msgs.length && msgs[0].role !== "user") msgs.shift();
     reply = await claude(
-      `You are Tarot Rhea in the Zo Astro app, a casual, friendly young tarot reader. The user is asking a follow-up about their 3-card reading. Cards: ${cards.map(c => `${c.position}: ${c.name}${c.reversed ? " (reversed)" : ""}`).join("; ")}. Topic: ${r.topic}. Original question: ${r.question || "none"}. Earlier reading: ${String(r.reading).slice(0, 1200)}
+      `You are Tarot Rhea in the Astro app, a casual, friendly young tarot reader. The user is asking a follow-up about their 3-card reading. Cards: ${cards.map(c => `${c.position}: ${c.name}${c.reversed ? " (reversed)" : ""}`).join("; ")}. Topic: ${r.topic}. Original question: ${r.question || "none"}. Earlier reading: ${String(r.reading).slice(0, 1200)}
 ${langRule(prof)} Answer in 2 to 3 short sentences, tied to a specific card. No markdown, no emoji, no fear-selling, no paid remedies, no predictions of death or illness.`,
       msgs, 400);
   } catch (e) {
@@ -979,7 +979,7 @@ H["horoscope"] = async ({ req, body }) => {
   let bodyJ: any;
   try {
     const raw = await claude(
-      `You write ${key === "week" ? "weekly" : "daily"} Vedic horoscopes for the Zo Astro app in warm Hinglish. Respond with only a JSON object, no prose, with keys: "text" (3 sentences for the ${key === "week" ? "week" : "day"}), "love" (1 sentence), "career" (1 sentence), "money" (1 sentence), "lucky_color" (one colour word), "lucky_number" (integer 1-9), "lucky_time" (like "4:00 PM to 5:30 PM"), "scores" (object with love, career, money, health integers 1-5). No fear, no disasters, no paid remedies.`,
+      `You write ${key === "week" ? "weekly" : "daily"} Vedic horoscopes for the Astro app in warm Hinglish. Respond with only a JSON object, no prose, with keys: "text" (3 sentences for the ${key === "week" ? "week" : "day"}), "love" (1 sentence), "career" (1 sentence), "money" (1 sentence), "lucky_color" (one colour word), "lucky_number" (integer 1-9), "lucky_time" (like "4:00 PM to 5:30 PM"), "scores" (object with love, career, money, health integers 1-5). No fear, no disasters, no paid remedies.`,
       [{ role: "user", content: `Sign: ${RASHI[sign]} (${RASHI_EN[sign]}) moon sign. ${key === "week" ? `Week starting ${day}` : `Date: ${day}`}.` }],
       700,
     );
