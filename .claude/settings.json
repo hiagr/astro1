@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "pm-skills": {
+      "source": {
+        "source": "github",
+        "repo": "deanpeters/Product-Manager-Skills"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "product-manager-skills@pm-skills": true
+  }
+}
